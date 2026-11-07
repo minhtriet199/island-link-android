@@ -11,7 +11,7 @@
     <string name="screen_channel">Screen sharing requests</string>
     <string name="screen_ask_title">%1$s wants to see your screen</string>
     <string name="screen_ask_text">Tap to share it, then Start now</string>
-    <string name="screen_sharing">Screen sharing ready for %1$s (paused while its window is closed)</string>
+    <string name="screen_sharing">Sharing your screen with %1$s</string>
     <string name="screen_stop">Stop sharing</string>
     <string name="screen_control_off">To use the mouse here, turn on Island Link in the phone\'s Accessibility settings (Island Link → Screen).</string>
     <string name="control_ask_title">Control from your PC too?</string>

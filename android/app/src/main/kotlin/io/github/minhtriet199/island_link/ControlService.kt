@@ -131,10 +131,10 @@ class ControlService : AccessibilityService() {
                 "home" -> performGlobalAction(GLOBAL_ACTION_HOME)
                 "recents" -> performGlobalAction(GLOBAL_ACTION_RECENTS)
                 "notifications" -> performGlobalAction(GLOBAL_ACTION_NOTIFICATIONS)
-                "backspace" -> editText { it.dropLast(1) }
+                "backspace" -> edit(delete = 1)
                 "enter" -> enter()
             }
-            "text" -> m.optString("s").takeIf { it.isNotEmpty() }?.let { s -> editText { it + s } }
+            "text" -> m.optString("s").takeIf { it.isNotEmpty() }?.let { edit(insert = it) }
         }
     }
 
@@ -150,18 +150,39 @@ class ControlService : AccessibilityService() {
         return (x.coerceIn(0.0, 1.0) * (real.widthPixels - 1)).toFloat() to (y.coerceIn(0.0, 1.0) * (real.heightPixels - 1)).toFloat()
     }
 
-    /** Changes the text of the focused field (accessibility can only set the whole text, so it's read first). */
-    private fun editText(change: (String) -> String) {
+    // what this service last typed: an app updates its field a moment after ACTION_SET_TEXT, so a quick next key
+    // must build on this instead of re-reading the field (that lost letters)
+    private var typedIn: AccessibilityNodeInfo? = null
+    private var typedText = ""
+    private var typedCursor = 0
+    private var typedAt = 0L
+
+    /** Types [insert] at the cursor of the focused field, or removes [delete] characters before it (Backspace). */
+    private fun edit(insert: String = "", delete: Int = 0) {
         val node = rootInActiveWindow?.findFocus(AccessibilityNodeInfo.FOCUS_INPUT) ?: return
-        val now = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && node.isShowingHintText) "" else node.text?.toString().orEmpty()
-        val next = change(now)
+        val recent = node == typedIn && android.os.SystemClock.uptimeMillis() - typedAt < TYPING_FRESH_MS
+        val text: String
+        var start: Int
+        var end: Int
+        if (recent) {
+            text = typedText; start = typedCursor; end = typedCursor
+        } else {
+            node.refresh()
+            text = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && node.isShowingHintText) "" else node.text?.toString().orEmpty()
+            start = node.textSelectionStart.takeIf { it in 0..text.length } ?: text.length
+            end = node.textSelectionEnd.takeIf { it in start..text.length } ?: start
+        }
+        if (delete > 0 && start == end) start = (start - delete).coerceAtLeast(0)
+        val next = text.substring(0, start) + insert + text.substring(end)
+        val cursor = start + insert.length
         node.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, Bundle().apply {
             putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, next)
         })
         node.performAction(AccessibilityNodeInfo.ACTION_SET_SELECTION, Bundle().apply {
-            putInt(AccessibilityNodeInfo.ACTION_ARGUMENT_SELECTION_START_INT, next.length)
-            putInt(AccessibilityNodeInfo.ACTION_ARGUMENT_SELECTION_END_INT, next.length)
+            putInt(AccessibilityNodeInfo.ACTION_ARGUMENT_SELECTION_START_INT, cursor)
+            putInt(AccessibilityNodeInfo.ACTION_ARGUMENT_SELECTION_END_INT, cursor)
         })
+        typedIn = node; typedText = next; typedCursor = cursor; typedAt = android.os.SystemClock.uptimeMillis()
     }
 
     private fun enter() {
@@ -169,13 +190,14 @@ class ControlService : AccessibilityService() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             node.performAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_IME_ENTER.id)
         } else {
-            editText { it + "\n" }
+            edit(insert = "\n")
         }
     }
 
     companion object {
         private const val PIECE_MS = 16L
         private const val SILENT_LIFT_MS = 1_000L
+        private const val TYPING_FRESH_MS = 1_500L
 
         @Volatile var current: ControlService? = null
             private set
