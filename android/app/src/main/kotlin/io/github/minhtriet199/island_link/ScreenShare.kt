@@ -1,6 +1,7 @@
 package io.github.minhtriet199.island_link
 
 import android.app.Activity
+import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.hardware.display.DisplayManager
@@ -22,6 +23,7 @@ import kotlin.math.roundToInt
 /**
  * Asks Android for "Start now" (screen capture). Android shows this every time and no app can skip it.
  * Opened from the "PC wants to see your screen" notification or the Screen page; hands the answer to [LinkService].
+ * If mouse control is off, it then offers to open Island Link's own Accessibility switch (no app may flip it itself).
  */
 class ScreenShareActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -41,12 +43,40 @@ class ScreenShareActivity : Activity() {
                     .putExtra(LinkService.EXTRA_CODE, resultCode)
                     .putExtra(LinkService.EXTRA_DATA, data)
             )
+            if (!ControlService.isOn(this) && !neverAsk(this)) return askForControl()
         }
         finish()
     }
 
+    private fun askForControl() {
+        android.app.AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+            .setTitle(R.string.control_ask_title)
+            .setMessage(R.string.control_ask_text)
+            .setPositiveButton(R.string.control_ask_open) { _, _ -> openControlSwitch(this) }
+            .setNegativeButton(R.string.control_ask_later, null)
+            .setNeutralButton(R.string.control_ask_never) { _, _ ->
+                getSharedPreferences(PREFS, MODE_PRIVATE).edit().putBoolean(NEVER, true).apply()
+            }
+            .setOnDismissListener { finish() }
+            .show()
+    }
+
     companion object {
         private const val ASK = 7
+        private const val PREFS = "screen"
+        private const val NEVER = "never-ask-control"
+
+        private fun neverAsk(ctx: Context) = ctx.getSharedPreferences(PREFS, MODE_PRIVATE).getBoolean(NEVER, false)
+
+        /** Island Link's own switch in Accessibility (Android 11+), or the whole list where that page doesn't exist. */
+        fun openControlSwitch(ctx: Context) {
+            val own = ComponentName(ctx, ControlService::class.java).flattenToString()
+            val direct = Intent("android.settings.ACCESSIBILITY_DETAILS_SETTINGS")
+                .putExtra(Intent.EXTRA_COMPONENT_NAME, own)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            val list = Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            runCatching { ctx.startActivity(direct) }.onFailure { runCatching { ctx.startActivity(list) } }
+        }
     }
 }
 

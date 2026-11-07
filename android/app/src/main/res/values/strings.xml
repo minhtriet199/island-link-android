@@ -14,6 +14,11 @@
     <string name="screen_sharing">Sharing your screen with %1$s</string>
     <string name="screen_stop">Stop sharing</string>
     <string name="screen_control_off">To use the mouse here, turn on Island Link in the phone\'s Accessibility settings (Island Link → Screen).</string>
+    <string name="control_ask_title">Control from your PC too?</string>
+    <string name="control_ask_text">Your PC can see the screen now. To also tap and type with the PC\'s mouse and keyboard, turn on Island Link on the next page. You only do this once.</string>
+    <string name="control_ask_open">Turn on</string>
+    <string name="control_ask_later">Not now</string>
+    <string name="control_ask_never">Don\'t ask again</string>
     <string name="control_label">Island Link: control from your PC</string>
     <string name="control_description">Lets your PC tap, swipe and type on this phone, only while you are sharing your screen with it from Island Link. Nothing is read or sent otherwise.</string>
     <string name="update_ready">New Island Link ready</string>

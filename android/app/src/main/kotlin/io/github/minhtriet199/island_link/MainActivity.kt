@@ -72,7 +72,7 @@ class MainActivity : FlutterActivity() {
                 }
                 "screenControlOn" -> result.success(ControlService.isOn(this))
                 "openControlSettings" -> {
-                    startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+                    ScreenShareActivity.openControlSwitch(this) // straight to Island Link's own switch
                     result.success(null)
                 }
                 "shareScreen" -> {
