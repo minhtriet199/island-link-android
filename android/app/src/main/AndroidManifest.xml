@@ -73,6 +73,15 @@
             android:excludeFromRecents="true"
             android:taskAffinity=""
             android:theme="@android:style/Theme.Translucent.NoTitleBar" />
+        <!-- "Show phone screen" while the phone sleeps: screen on + Android's unlock, then sharing -->
+        <activity
+            android:name=".WakeActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:taskAffinity=""
+            android:showWhenLocked="true"
+            android:turnScreenOn="true"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar" />
         <!-- Installs an update the PC sends (island-link-pc update-phone) -->
         <activity
             android:name=".UpdateActivity"

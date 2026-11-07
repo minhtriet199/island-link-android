@@ -77,6 +77,7 @@ class LinkService : Service() {
         when (intent?.action) {
             ACTION_SCREEN -> startScreen(pairing, intent)
             ACTION_SCREEN_STOP -> screen?.stop()
+            ACTION_SCREEN_RESUME -> screen?.resume()
             FileSender.ACTION_SEND -> files.send(FileSender.urisOf(intent))
             ACTION_DO -> intent.getStringExtra(EXTRA_WHAT)?.let { send(JSONObject().put("t", "do").put("what", it)) }
         }
@@ -221,7 +222,7 @@ class LinkService : Service() {
             }
             when (msg.optString("t")) {
                 "ping" -> send(JSONObject().put("t", "pong"))
-                "bye" -> { pcOff = true; return }
+                "bye" -> { pcOff = true; screen?.stop(); return } // the PC shut down: sharing ends for good
                 "screen" -> if (msg.optBoolean("on")) askForScreen() else screen?.stop()
                 "update" -> offerUpdate(msg.optString("name"))
                 "pong" -> Unit
@@ -245,7 +246,17 @@ class LinkService : Service() {
      * in the background can't open that by itself, so a notification asks for the tap.
      */
     private fun askForScreen() {
-        screen?.let { it.keyframe(); return } // already sharing: the new viewer needs a full picture
+        val asleepOrLocked = !getSystemService(android.os.PowerManager::class.java).isInteractive ||
+            getSystemService(android.app.KeyguardManager::class.java).isKeyguardLocked
+        val s = screen
+        // with the Accessibility switch on, Android lets this app come forward by itself: wake + unlock only
+        if (ControlService.current != null && (s == null || asleepOrLocked)) {
+            startActivity(Intent(this, WakeActivity::class.java)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                .putExtra(WakeActivity.EXTRA_ASK, s == null))
+            return
+        }
+        if (s != null) return s.resume() // the permission is still there: no "Start now" needed
         val nm = getSystemService(NotificationManager::class.java)
         if (nm.getNotificationChannel(SCREEN_CHANNEL) == null) {
             nm.createNotificationChannel(
@@ -301,10 +312,14 @@ class LinkService : Service() {
             startInForeground(notification(statusText ?: sharing), withScreen = false)
             return
         }
-        screen = ScreenStreamer(this, projection, pairing) {
+        lateinit var mine: ScreenStreamer
+        mine = ScreenStreamer(this, projection, pairing) {
+            if (screen !== mine) return@ScreenStreamer // an older share ending after a newer one started
             screen = null
             if (running) startInForeground(notification(statusText ?: ""), withScreen = false)
-        }.also { it.start() }
+        }
+        screen = mine
+        mine.resume()
     }
 
     /** The PC no longer knows this phone (it was removed there): drop the pairing. */
@@ -380,6 +395,7 @@ class LinkService : Service() {
         private const val SCREEN_ASK_MS = 60_000L
         const val ACTION_SCREEN = "io.github.minhtriet199.island_link.SCREEN"
         const val ACTION_SCREEN_STOP = "io.github.minhtriet199.island_link.SCREEN_STOP"
+        const val ACTION_SCREEN_RESUME = "io.github.minhtriet199.island_link.SCREEN_RESUME"
         const val EXTRA_CODE = "code"
         const val EXTRA_DATA = "data"
         const val ACTION_DO = "io.github.minhtriet199.island_link.DO"

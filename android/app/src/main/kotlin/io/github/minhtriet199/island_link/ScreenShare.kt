@@ -81,9 +81,11 @@ class ScreenShareActivity : Activity() {
 }
 
 /**
- * The phone's screen as H.264 to the PC on its own connection ("purpose":"screen", see island-link-pc screen.go):
- * the hardware encoder reads a mirror of the screen, each output buffer goes out as one frame. The PC's mouse and
- * keys come back on the same connection and go to [ControlService]. Ends when the PC or Android stops it.
+ * The phone's screen as H.264 to the PC ("purpose":"screen", see island-link-pc screen.go). Android's permission
+ * (the projection and its one mirror display) lives until [stop]; each time the PC watches is a session with its own
+ * encoder and connection. Closing the PC window only ends the session ([pause]): the mirror gets no surface, nothing
+ * is recorded or sent, and the next "Show phone screen" [resume]s without asking "Start now" again.
+ * The PC's mouse and keys come back on the session connection and go to [ControlService].
  */
 class ScreenStreamer(
     private val ctx: Context,
@@ -91,11 +93,10 @@ class ScreenStreamer(
     private val pairing: Pairing,
     private val onEnd: () -> Unit,
 ) {
-    @Volatile private var running = true
-    @Volatile private var codec: MediaCodec? = null
-    @Volatile private var connection: Connection? = null
-    private var display: VirtualDisplay? = null
-    // Wi-Fi power saving delays packets by up to ~100 ms; Android's low-latency mode, only while sharing
+    @Volatile private var alive = true          // the projection: until stop()
+    @Volatile private var session: Session? = null
+    private var display: VirtualDisplay? = null // created once per projection (Android 14 allows only one)
+    // Wi-Fi power saving delays packets by up to ~100 ms; Android's low-latency mode, only while a session runs
     private val wifiLock = (ctx.applicationContext.getSystemService(Context.WIFI_SERVICE) as android.net.wifi.WifiManager)
         .createWifiLock(
             if (android.os.Build.VERSION.SDK_INT >= 29) android.net.wifi.WifiManager.WIFI_MODE_FULL_LOW_LATENCY
@@ -109,17 +110,32 @@ class ScreenStreamer(
         override fun onStop() = stop() // "Stop sharing" in Android's own UI
     }
 
-    fun start() {
-        runCatching { wifiLock.acquire() }
-        Thread({ run() }, "island-link-screen").start()
+    init {
+        projection.registerCallback(stopped, main) // Android 14 wants this before the mirror
     }
 
+    val watching get() = session != null
+
+    /** The PC wants to watch: start a session (or, if one runs, give the new viewer a full picture). */
+    fun resume() {
+        if (!alive) return
+        session?.let { it.keyframe(); return }
+        val s = Session()
+        session = s
+        runCatching { wifiLock.acquire() }
+        Thread({ s.run() }, "island-link-screen").start()
+    }
+
+    /** The PC stopped watching: end the session, keep the permission. */
+    fun pause() {
+        session?.end()
+    }
+
+    /** Ends everything (Stop in the notification, the PC shut down, or Android's own Stop sharing). */
     fun stop() {
-        if (!running) return
-        running = false
-        ControlService.current?.lift() // never leave a finger down on the phone
-        runCatching { wifiLock.release() }
-        connection?.close()
+        if (!alive) return
+        alive = false
+        session?.end()
         main.post {
             runCatching { display?.release() }
             runCatching { projection.unregisterCallback(stopped) }
@@ -128,89 +144,118 @@ class ScreenStreamer(
         }
     }
 
-    fun keyframe() {
-        runCatching { codec?.setParameters(Bundle().apply { putInt(MediaCodec.PARAMETER_KEY_REQUEST_SYNC_FRAME, 0) }) }
-    }
+    fun keyframe() = session?.keyframe()
 
-    private fun run() {
-        try {
-            val c = Connection.open(pairing.host, pairing.port, pairing.fingerprint)
-            connection = c
-            c.send(JSONObject().put("t", "hello").put("id", pairing.id).put("key", pairing.key).put("purpose", "screen"))
-            val reply = c.receive(HELLO_TIMEOUT_MS)
-            if (reply?.optString("t") != "welcome") throw LinkError(reply?.optString("msg") ?: "The PC said no.")
+    private inner class Session {
+        @Volatile private var running = true
+        @Volatile private var codec: MediaCodec? = null
+        @Volatile private var connection: Connection? = null
 
-            val (w, h, dpi) = captureSize()
-            val enc = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_VIDEO_AVC)
-            codec = enc
-            enc.configure(MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_AVC, w, h).apply {
-                setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface)
-                setInteger(MediaFormat.KEY_BIT_RATE, BITRATE)
-                setInteger(MediaFormat.KEY_FRAME_RATE, FPS)
-                setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 10) // the PC asks for key frames when it needs one
-                setLong(MediaFormat.KEY_REPEAT_PREVIOUS_FRAME_AFTER, 250_000) // a still screen keeps the link alive
-                setInteger(MediaFormat.KEY_PRIORITY, 0) // realtime
-            }, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
-            val surface = enc.createInputSurface()
-            enc.start()
-            main.post {
-                projection.registerCallback(stopped, main) // Android 14 wants this before the mirror
-                display = projection.createVirtualDisplay(
-                    "island-link", w, h, dpi, DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR, surface, null, null
-                )
-            }
-            Thread({ listen(c) }, "island-link-screen-input").start()
+        fun keyframe() {
+            runCatching { codec?.setParameters(Bundle().apply { putInt(MediaCodec.PARAMETER_KEY_REQUEST_SYNC_FRAME, 0) }) }
+        }
 
-            val info = MediaCodec.BufferInfo()
-            while (running) {
-                val i = enc.dequeueOutputBuffer(info, 200_000)
-                if (i < 0) continue
-                val buf = enc.getOutputBuffer(i)
-                if (buf != null && info.size > 0) {
-                    val flags = when {
-                        info.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG != 0 -> FRAME_CONFIG
-                        info.flags and MediaCodec.BUFFER_FLAG_KEY_FRAME != 0 -> FRAME_KEY
-                        else -> 0
+        fun end() {
+            if (session === this) session = null // a new "Show phone screen" right away starts a fresh session
+            if (!running) return
+            running = false
+            connection?.close()
+        }
+
+        fun run() {
+            try {
+                val c = Connection.open(pairing.host, pairing.port, pairing.fingerprint)
+                connection = c
+                if (!running) return
+                c.send(JSONObject().put("t", "hello").put("id", pairing.id).put("key", pairing.key).put("purpose", "screen"))
+                val reply = c.receive(HELLO_TIMEOUT_MS)
+                if (reply?.optString("t") != "welcome") throw LinkError(reply?.optString("msg") ?: "The PC said no.")
+
+                val (w, h, dpi) = captureSize()
+                val enc = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_VIDEO_AVC)
+                codec = enc
+                enc.configure(MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_AVC, w, h).apply {
+                    setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface)
+                    setInteger(MediaFormat.KEY_BIT_RATE, BITRATE)
+                    setInteger(MediaFormat.KEY_FRAME_RATE, FPS)
+                    setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 10) // the PC asks for key frames when it needs one
+                    setLong(MediaFormat.KEY_REPEAT_PREVIOUS_FRAME_AFTER, 250_000) // a still screen keeps the link alive
+                    setInteger(MediaFormat.KEY_PRIORITY, 0) // realtime
+                }, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
+                val surface = enc.createInputSurface()
+                enc.start()
+                main.post {
+                    if (!running) return@post
+                    val d = display
+                    if (d == null) {
+                        display = projection.createVirtualDisplay(
+                            "island-link", w, h, dpi, DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR, surface, null, null
+                        )
+                    } else {
+                        d.resize(w, h, dpi) // the phone may have turned since
+                        d.surface = surface
                     }
-                    buf.position(info.offset)
-                    buf.limit(info.offset + info.size)
-                    c.sendFrame(flags, buf)
                 }
-                enc.releaseOutputBuffer(i, false)
-            }
-        } catch (_: Exception) {
-            // the PC went away or closed the viewer: just end
-        } finally {
-            runCatching { codec?.stop() }
-            runCatching { codec?.release() }
-            codec = null
-            stop()
-        }
-    }
+                Thread({ listen(c) }, "island-link-screen-input").start()
 
-    /** The PC's mouse and keys: one JSON line each. */
-    private fun listen(c: Connection) {
-        while (running) {
-            val m = try {
-                c.receive(0) ?: break
-            } catch (_: Exception) {
-                break
-            }
-            if (m.optString("t") == "keyframe") {
-                keyframe()
-                continue
-            }
-            val control = ControlService.current
-            if (control == null) {
-                if (!toldAboutControl) {
-                    toldAboutControl = true
-                    runCatching { c.sendFrame(FRAME_NOTE, JSONObject().put("t", "note").put("msg", ctx.getString(R.string.screen_control_off))) }
+                val info = MediaCodec.BufferInfo()
+                while (running) {
+                    val i = enc.dequeueOutputBuffer(info, 200_000)
+                    if (i < 0) continue
+                    val buf = enc.getOutputBuffer(i)
+                    if (buf != null && info.size > 0) {
+                        val flags = when {
+                            info.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG != 0 -> FRAME_CONFIG
+                            info.flags and MediaCodec.BUFFER_FLAG_KEY_FRAME != 0 -> FRAME_KEY
+                            else -> 0
+                        }
+                        buf.position(info.offset)
+                        buf.limit(info.offset + info.size)
+                        c.sendFrame(flags, buf)
+                    }
+                    enc.releaseOutputBuffer(i, false)
                 }
-                continue
+            } catch (_: Exception) {
+                // the PC closed the viewer or went away: the session ends, the permission stays
+            } finally {
+                running = false
+                connection?.close()
+                ControlService.current?.lift() // never leave a finger down on the phone
+                main.post {
+                    runCatching { display?.surface = null } // the mirror draws nowhere until the next session
+                    runCatching { codec?.stop() }
+                    runCatching { codec?.release() }
+                    codec = null
+                }
+                if (session === this) session = null
+                if (session == null) runCatching { wifiLock.release() }
             }
-            control.handle(m)
         }
-        stop()
+
+        /** The PC's mouse and keys: one JSON line each. */
+        private fun listen(c: Connection) {
+            while (running) {
+                val m = try {
+                    c.receive(0) ?: break
+                } catch (_: Exception) {
+                    break
+                }
+                if (m.optString("t") == "keyframe") {
+                    keyframe()
+                    continue
+                }
+                val control = ControlService.current
+                if (control == null) {
+                    if (!toldAboutControl) {
+                        toldAboutControl = true
+                        runCatching { c.sendFrame(FRAME_NOTE, JSONObject().put("t", "note").put("msg", ctx.getString(R.string.screen_control_off))) }
+                    }
+                    continue
+                }
+                control.handle(m)
+            }
+            end()
+        }
     }
 
     /** The real screen scaled so its long side is at most [MAX_SIDE], in multiples of 16 for the encoder. */
