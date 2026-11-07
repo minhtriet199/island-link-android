@@ -54,7 +54,23 @@ class ControlService : AccessibilityService() {
     private var busy = false
     private var gen = 0 // each finger-down; callbacks from an older stroke are ignored
 
+    // safety: a finger never stays down without news from the PC (window closed or link lost mid-drag)
+    private val liftIfSilent: Runnable = Runnable { lift() }
+
+    /** Lifts a finger that is still down, where it is. Also called when the screen share ends. */
+    fun lift() {
+        main.post {
+            main.removeCallbacks(liftIfSilent)
+            val now = at ?: return@post
+            target = now
+            lifting = true
+            if (!busy) next()
+        }
+    }
+
     private fun touch(a: String, x: Float, y: Float) = main.post {
+        main.removeCallbacks(liftIfSilent)
+        if (a != "up") main.postDelayed(liftIfSilent, SILENT_LIFT_MS)
         when (a) {
             "down" -> {
                 gen++; stroke = null; at = x to y; target = x to y; lifting = false; busy = false
@@ -159,6 +175,7 @@ class ControlService : AccessibilityService() {
 
     companion object {
         private const val PIECE_MS = 16L
+        private const val SILENT_LIFT_MS = 1_000L
 
         @Volatile var current: ControlService? = null
             private set

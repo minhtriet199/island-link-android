@@ -87,6 +87,7 @@ class ScreenStreamer(
     fun stop() {
         if (!running) return
         running = false
+        ControlService.current?.lift() // never leave a finger down on the phone
         runCatching { wifiLock.release() }
         connection?.close()
         main.post {
