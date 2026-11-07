@@ -71,6 +71,11 @@ abstract final class Link {
   /// Has Android been told this app may read notifications?
   static Future<bool> alertsAccess() async => await _methods.invokeMethod<bool>('alertsAccess') ?? false;
   static Future<void> openAlertsAccess() => _methods.invokeMethod('openAlertsAccess');
+
+  /// Screen sharing to the PC: is control (Android's Accessibility switch) on, open that switch, start a share.
+  static Future<bool> screenControlOn() async => await _methods.invokeMethod<bool>('screenControlOn') ?? false;
+  static Future<void> openControlSettings() => _methods.invokeMethod('openControlSettings');
+  static Future<void> shareScreen() => _methods.invokeMethod('shareScreen');
   static Future<bool> alertsOn() async => await _methods.invokeMethod<bool>('alertsOn') ?? true;
   static Future<void> setAlertsOn(bool on) => _methods.invokeMethod('setAlertsOn', on);
 

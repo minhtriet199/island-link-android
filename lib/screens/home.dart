@@ -13,6 +13,7 @@ import 'downloads.dart';
 import 'music.dart';
 import 'power.dart';
 import 'remote.dart';
+import 'screen.dart';
 import 'settings.dart';
 import 'terminal.dart';
 
@@ -58,6 +59,8 @@ class _HomeScreenState extends State<HomeScreen> {
       app('Files', Art.files, const Color(0xFF8EC5E8), _sendFiles),
       app('Clipboard', Art.clipboard, const Color(0xFFF3A6C0), () => _open(const ClipboardScreen())),
       app('Settings', Art.settings, const Color(0xFFC9A27E), () => _open(const SettingsScreen())),
+      // page 2: sharing usually starts from Island on the PC, Settings stays on the first page
+      app('Screen', Art.screen, const Color(0xFF6FB7D6), () => _open(const ScreenScreen())),
     ];
   }
 

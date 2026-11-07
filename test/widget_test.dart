@@ -10,6 +10,7 @@ import 'package:island_link/screens/downloads.dart';
 import 'package:island_link/screens/home.dart';
 import 'package:island_link/screens/music.dart';
 import 'package:island_link/screens/power.dart';
+import 'package:island_link/screens/screen.dart';
 import 'package:island_link/screens/terminal.dart';
 import 'package:island_link/screens/welcome.dart';
 import 'package:island_link/theme.dart';
@@ -196,5 +197,21 @@ void main() {
     await tester.pumpWidget(_app(const AlertsScreen()));
     await tester.pumpAndSettle();
     expect(find.text('Allow in Android'), findsOneWidget);
+  });
+
+  testWidgets('screen page starts a share and leads to Accessibility while control is off', (tester) async {
+    _phoneSize(tester);
+    final calls = <String>[];
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(const MethodChannel('island_link/link'), (call) async {
+      calls.add(call.method);
+      return call.method == 'screenControlOn' ? false : null;
+    });
+    await tester.pumpWidget(_app(const ScreenScreen()));
+    await tester.pumpAndSettle();
+    expect(find.text('Open Accessibility'), findsOneWidget);
+    await tester.tap(find.text('Share my screen now'));
+    await tester.tap(find.text('Open Accessibility'));
+    await tester.pumpAndSettle();
+    expect(calls, containsAll(['shareScreen', 'openControlSettings']));
   });
 }

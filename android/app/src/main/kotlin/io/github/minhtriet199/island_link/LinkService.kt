@@ -10,6 +10,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.ServiceInfo
+import android.media.projection.MediaProjectionManager
 import android.net.ConnectivityManager
 import android.net.Network
 import android.os.BatteryManager
@@ -40,6 +41,7 @@ class LinkService : Service() {
     @Volatile private var down = false   // the last try failed: retries stay quiet in the notification
     @Volatile private var pcOff = false  // the PC said bye: wait for its knock instead of retrying often
     @Volatile private var knocks: DatagramSocket? = null
+    @Volatile private var screen: ScreenStreamer? = null // sharing this phone's screen with the PC (ScreenShare.kt)
     private val files by lazy { FileSender(this) }
     private val downloads by lazy { DownloadNotifier(this) }
     private val outbox = Executors.newSingleThreadExecutor() // sockets can't be written on the UI thread
@@ -73,6 +75,8 @@ class LinkService : Service() {
             tryNow() // the app was opened: don't make the user wait out the backoff
         }
         when (intent?.action) {
+            ACTION_SCREEN -> startScreen(pairing, intent)
+            ACTION_SCREEN_STOP -> screen?.stop()
             FileSender.ACTION_SEND -> files.send(FileSender.urisOf(intent))
             ACTION_DO -> intent.getStringExtra(EXTRA_WHAT)?.let { send(JSONObject().put("t", "do").put("what", it)) }
         }
@@ -86,6 +90,7 @@ class LinkService : Service() {
         unregisterReceiver(unlocked)
         knocks?.close()
         getSystemService(ConnectivityManager::class.java).unregisterNetworkCallback(networkBack)
+        screen?.stop()
         connection?.close()
         worker?.interrupt()
         files.shutdown()
@@ -217,6 +222,8 @@ class LinkService : Service() {
             when (msg.optString("t")) {
                 "ping" -> send(JSONObject().put("t", "pong"))
                 "bye" -> { pcOff = true; return }
+                "screen" -> if (msg.optBoolean("on")) askForScreen() else screen?.stop()
+                "update" -> offerUpdate(msg.optString("name"))
                 "pong" -> Unit
                 "error" -> if (msg.optString("msg") == "unpaired") return forgotten()
                 "dl" -> {
@@ -231,6 +238,73 @@ class LinkService : Service() {
                 else -> LinkEvents.message(msg.toString())
             }
         }
+    }
+
+    /**
+     * The PC wants to show this phone's screen. Android only allows capture after "Start now" on the phone, and an app
+     * in the background can't open that by itself, so a notification asks for the tap.
+     */
+    private fun askForScreen() {
+        screen?.let { it.keyframe(); return } // already sharing: the new viewer needs a full picture
+        val nm = getSystemService(NotificationManager::class.java)
+        if (nm.getNotificationChannel(SCREEN_CHANNEL) == null) {
+            nm.createNotificationChannel(
+                NotificationChannel(SCREEN_CHANNEL, getString(R.string.screen_channel), NotificationManager.IMPORTANCE_HIGH)
+            )
+        }
+        val open = PendingIntent.getActivity(
+            this, 1, Intent(this, ScreenShareActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+            PendingIntent.FLAG_IMMUTABLE,
+        )
+        nm.notify(SCREEN_NOTIFICATION_ID, Notification.Builder(this, SCREEN_CHANNEL)
+            .setSmallIcon(R.drawable.ic_stat_leaf)
+            .setContentTitle(getString(R.string.screen_ask_title, Pairing.load(this)?.pcName ?: "PC"))
+            .setContentText(getString(R.string.screen_ask_text))
+            .setContentIntent(open)
+            .setAutoCancel(true)
+            .setTimeoutAfter(SCREEN_ASK_MS)
+            .build())
+    }
+
+    /** The PC has a new version of this app (island-link-pc update-phone): one tap starts UpdateActivity. */
+    private fun offerUpdate(name: String) {
+        val nm = getSystemService(NotificationManager::class.java)
+        if (nm.getNotificationChannel(SCREEN_CHANNEL) == null) {
+            nm.createNotificationChannel(
+                NotificationChannel(SCREEN_CHANNEL, getString(R.string.screen_channel), NotificationManager.IMPORTANCE_HIGH)
+            )
+        }
+        val open = PendingIntent.getActivity(
+            this, 3, Intent(this, UpdateActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK), PendingIntent.FLAG_IMMUTABLE,
+        )
+        nm.notify(UPDATE_NOTIFICATION_ID, Notification.Builder(this, SCREEN_CHANNEL)
+            .setSmallIcon(R.drawable.ic_stat_leaf)
+            .setContentTitle(getString(R.string.update_ready))
+            .setContentText(getString(R.string.update_tap, name))
+            .setContentIntent(open)
+            .setAutoCancel(true)
+            .build())
+    }
+
+    /** "Start now" was tapped: capture needs the media-projection kind of foreground service first (Android 14). */
+    private fun startScreen(pairing: Pairing, intent: Intent) {
+        getSystemService(NotificationManager::class.java).cancel(SCREEN_NOTIFICATION_ID)
+        screen?.stop()
+        val data: Intent = (if (Build.VERSION.SDK_INT >= 33) intent.getParcelableExtra(EXTRA_DATA, Intent::class.java)
+            else @Suppress("DEPRECATION") intent.getParcelableExtra(EXTRA_DATA)) ?: return
+        val sharing = getString(R.string.screen_sharing, pairing.pcName)
+        startInForeground(notification(sharing, withStop = true), withScreen = true)
+        val projection = runCatching {
+            getSystemService(MediaProjectionManager::class.java).getMediaProjection(intent.getIntExtra(EXTRA_CODE, 0), data)
+        }.getOrNull()
+        if (projection == null) {
+            startInForeground(notification(statusText ?: sharing), withScreen = false)
+            return
+        }
+        screen = ScreenStreamer(this, projection, pairing) {
+            screen = null
+            if (running) startInForeground(notification(statusText ?: ""), withScreen = false)
+        }.also { it.start() }
     }
 
     /** The PC no longer knows this phone (it was removed there): drop the pairing. */
@@ -252,18 +326,21 @@ class LinkService : Service() {
         }
         if (text == statusText) return
         statusText = text
+        if (screen != null) return // "Sharing your screen" + Stop stays up until the share ends
         getSystemService(NotificationManager::class.java).notify(NOTIFICATION_ID, notification(text))
     }
 
-    private fun startInForeground(n: Notification) {
+    private fun startInForeground(n: Notification, withScreen: Boolean = screen != null) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            startForeground(NOTIFICATION_ID, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE)
+            val type = ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE or
+                (if (withScreen) ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION else 0)
+            startForeground(NOTIFICATION_ID, n, type)
         } else {
             startForeground(NOTIFICATION_ID, n)
         }
     }
 
-    private fun notification(text: String): Notification {
+    private fun notification(text: String, withStop: Boolean = false): Notification {
         val nm = getSystemService(NotificationManager::class.java)
         if (nm.getNotificationChannel(CHANNEL) == null) {
             nm.createNotificationChannel(
@@ -280,6 +357,12 @@ class LinkService : Service() {
             .setContentIntent(open)
             .setOngoing(true)
             .setOnlyAlertOnce(true)
+            .apply {
+                if (withStop) addAction(Notification.Action.Builder(null, getString(R.string.screen_stop),
+                    PendingIntent.getService(this@LinkService, 2,
+                        Intent(this@LinkService, LinkService::class.java).setAction(ACTION_SCREEN_STOP),
+                        PendingIntent.FLAG_IMMUTABLE)).build())
+            }
             .build()
     }
 
@@ -291,6 +374,14 @@ class LinkService : Service() {
         private const val MAX_BACKOFF_MS = 15 * 60_000L // rare on its own: knocks, unlock and Wi-Fi bring it back sooner
         private const val KNOCK_PORT = 47801 // the PC's wake.go knocks here
 
+        private const val SCREEN_CHANNEL = "screen"
+        private const val SCREEN_NOTIFICATION_ID = 4
+        private const val UPDATE_NOTIFICATION_ID = 5
+        private const val SCREEN_ASK_MS = 60_000L
+        const val ACTION_SCREEN = "io.github.minhtriet199.island_link.SCREEN"
+        const val ACTION_SCREEN_STOP = "io.github.minhtriet199.island_link.SCREEN_STOP"
+        const val EXTRA_CODE = "code"
+        const val EXTRA_DATA = "data"
         const val ACTION_DO = "io.github.minhtriet199.island_link.DO"
         const val EXTRA_WHAT = "what"
 

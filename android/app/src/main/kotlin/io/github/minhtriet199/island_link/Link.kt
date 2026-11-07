@@ -68,6 +68,28 @@ class Connection private constructor(private val socket: SSLSocket) : AutoClosea
         out.flush()
     }
 
+    /** The socket's bytes, for a binary body after the last JSON line (only once nothing more was read as lines). */
+    fun rawInput(): InputStream = socket.inputStream
+
+    fun receiveTimeout(ms: Int) { socket.soTimeout = ms }
+
+    /** One length-prefixed binary frame (screen sharing): 4-byte length, a flag byte, the data. */
+    fun sendFrame(flags: Int, data: java.nio.ByteBuffer) = synchronized(out) {
+        val n = data.remaining()
+        val head = java.nio.ByteBuffer.allocate(5).putInt(n + 1).put(flags.toByte()).array()
+        out.write(head)
+        if (data.hasArray()) {
+            out.write(data.array(), data.arrayOffset() + data.position(), n)
+        } else {
+            val bytes = ByteArray(n)
+            data.get(bytes)
+            out.write(bytes)
+        }
+        out.flush()
+    }
+
+    fun sendFrame(flags: Int, note: JSONObject) = sendFrame(flags, java.nio.ByteBuffer.wrap(note.toString().toByteArray(Charsets.UTF_8)))
+
     /** Next message, or null when the PC closed the link. Throws SocketTimeoutException after [timeoutMs]. */
     fun receive(timeoutMs: Int): JSONObject? {
         socket.soTimeout = timeoutMs

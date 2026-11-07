@@ -70,6 +70,15 @@ class MainActivity : FlutterActivity() {
                     startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
                     result.success(null)
                 }
+                "screenControlOn" -> result.success(ControlService.isOn(this))
+                "openControlSettings" -> {
+                    startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+                    result.success(null)
+                }
+                "shareScreen" -> {
+                    startActivity(Intent(this, ScreenShareActivity::class.java))
+                    result.success(null)
+                }
                 "alertsOn" -> result.success(NotifyListener.isOn(this))
                 "setAlertsOn" -> {
                     NotifyListener.setOn(this, call.arguments as Boolean)
