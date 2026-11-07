@@ -20,7 +20,8 @@ import org.json.JSONObject
  * during a screen share the owner started on the phone; it reads nothing from other apps. Turned on once in
  * Android's Accessibility settings (for an app from outside the Play Store: App info → ⋮ → Allow restricted settings).
  *
- *   {"t":"tap","x","y","ms"}       x, y from 0 to 1 over the screen; a long ms is a long press
+ *   {"t":"touch","a":"down|move|up","x","y"}   the finger follows the PC's mouse live (x, y from 0 to 1)
+ *   {"t":"tap","x","y","ms"}       a long ms is a long press
  *   {"t":"swipe","pts":[[x,y]…],"ms"}
  *   {"t":"key","k":"back|home|recents|notifications|backspace|enter"}
  *   {"t":"text","s":"…"}           typed into the focused field
@@ -43,8 +44,57 @@ class ControlService : AccessibilityService() {
     override fun onAccessibilityEvent(event: AccessibilityEvent?) = Unit
     override fun onInterrupt() = Unit
 
+    // live finger: Android continues a stroke only after its last piece finished, so one short piece at a time;
+    // moves that arrive meanwhile are joined into the next piece. Touched only on the main thread.
+    private val main = android.os.Handler(android.os.Looper.getMainLooper())
+    private var stroke: GestureDescription.StrokeDescription? = null
+    private var at: Pair<Float, Float>? = null       // where the finger is now
+    private var target: Pair<Float, Float>? = null   // where the mouse has gone since
+    private var lifting = false
+    private var busy = false
+    private var gen = 0 // each finger-down; callbacks from an older stroke are ignored
+
+    private fun touch(a: String, x: Float, y: Float) = main.post {
+        when (a) {
+            "down" -> {
+                gen++; stroke = null; at = x to y; target = x to y; lifting = false; busy = false
+                next()
+            }
+            "move" -> if (at != null) { target = x to y; if (!busy) next() }
+            "up" -> if (at != null) { target = x to y; lifting = true; if (!busy) next() }
+        }
+    }
+
+    private fun next() {
+        val from = at ?: return
+        val to = target ?: from
+        val last = lifting
+        val path = Path().apply { moveTo(from.first, from.second); lineTo(to.first, to.second) }
+        val piece = stroke?.continueStroke(path, 0, PIECE_MS, !last)
+            ?: GestureDescription.StrokeDescription(path, 0, PIECE_MS, !last)
+        busy = true
+        at = to
+        stroke = if (last) null else piece
+        val mine = gen
+        val sent = dispatchGesture(GestureDescription.Builder().addStroke(piece).build(), object : GestureResultCallback() {
+            override fun onCompleted(g: GestureDescription?) { if (mine == gen) pieceDone(last) }
+            override fun onCancelled(g: GestureDescription?) { if (mine == gen) { stroke = null; at = null; busy = false } }
+        }, main)
+        if (!sent) { stroke = null; at = null; busy = false }
+    }
+
+    private fun pieceDone(wasLast: Boolean) {
+        busy = false
+        if (wasLast) { at = null; return }
+        if (lifting || target != at) next() // more to do; otherwise the finger stays down and waits
+    }
+
     fun handle(m: JSONObject) {
         when (m.optString("t")) {
+            "touch" -> {
+                val (x, y) = toScreen(m.optDouble("x"), m.optDouble("y"))
+                touch(m.optString("a"), x, y)
+            }
             "tap" -> {
                 val (x, y) = toScreen(m.optDouble("x"), m.optDouble("y"))
                 gesture(Path().apply { moveTo(x, y); lineTo(x, y) }, m.optLong("ms", 60))
@@ -108,6 +158,8 @@ class ControlService : AccessibilityService() {
     }
 
     companion object {
+        private const val PIECE_MS = 16L
+
         @Volatile var current: ControlService? = null
             private set
 

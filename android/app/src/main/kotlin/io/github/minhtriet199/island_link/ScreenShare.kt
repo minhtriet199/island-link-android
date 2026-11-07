@@ -65,6 +65,13 @@ class ScreenStreamer(
     @Volatile private var codec: MediaCodec? = null
     @Volatile private var connection: Connection? = null
     private var display: VirtualDisplay? = null
+    // Wi-Fi power saving delays packets by up to ~100 ms; Android's low-latency mode, only while sharing
+    private val wifiLock = (ctx.applicationContext.getSystemService(Context.WIFI_SERVICE) as android.net.wifi.WifiManager)
+        .createWifiLock(
+            if (android.os.Build.VERSION.SDK_INT >= 29) android.net.wifi.WifiManager.WIFI_MODE_FULL_LOW_LATENCY
+            else @Suppress("DEPRECATION") android.net.wifi.WifiManager.WIFI_MODE_FULL_HIGH_PERF,
+            "island-link-screen",
+        ).apply { setReferenceCounted(false) }
     private val main = Handler(Looper.getMainLooper())
     @Volatile private var toldAboutControl = false
 
@@ -72,11 +79,15 @@ class ScreenStreamer(
         override fun onStop() = stop() // "Stop sharing" in Android's own UI
     }
 
-    fun start() = Thread({ run() }, "island-link-screen").start()
+    fun start() {
+        runCatching { wifiLock.acquire() }
+        Thread({ run() }, "island-link-screen").start()
+    }
 
     fun stop() {
         if (!running) return
         running = false
+        runCatching { wifiLock.release() }
         connection?.close()
         main.post {
             runCatching { display?.release() }
