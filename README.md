@@ -19,6 +19,9 @@ Pixel / Android side of **Island Link**: a light phone ↔ PC link for the Islan
 - Music, volume, brightness, lock, sleep, restart, shut down
 - Clipboard both ways, files with Share → Island Link
 - Terminal: one visible kitty on the PC, mirrored here, behind your fingerprint
+- Screen: share the phone's screen to the PC and control it from there with live touch (needs Island Link's
+  Accessibility switch); the permission is kept between viewings
+- App updates sent from the PC, installed after you confirm
 
 Flutter (Dart) app, with a small native Android part for the always-on pieces. No Google Play Services. Pairs once by QR code with the PC helper:
 [island-link-pc](https://github.com/minhtriet199/island-link-pc). Same Wi-Fi only for now.
