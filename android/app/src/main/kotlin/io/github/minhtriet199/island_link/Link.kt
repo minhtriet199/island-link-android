@@ -21,12 +21,13 @@ import javax.net.ssl.X509TrustManager
 
 /** What the phone remembers about its PC after pairing (app-private storage). */
 data class Pairing(
-    val host: String,
+    val host: String, // where the PC answered last; a knock from a new address moves it (LinkService)
     val port: Int,
     val fingerprint: String,
     val pcName: String,
     val id: String,
     val key: String,
+    val oldHost: String = "", // the PC's address before host, so going back to the old network needs no knock
 ) {
     companion object {
         private const val PREFS = "link"
@@ -35,6 +36,7 @@ data class Pairing(
             val p = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
             return Pairing(
                 host = p.getString("host", null) ?: return null,
+                oldHost = p.getString("old_host", "") ?: "",
                 port = p.getInt("port", 0),
                 fingerprint = p.getString("fp", null) ?: return null,
                 pcName = p.getString("pc", "") ?: "",
@@ -47,7 +49,7 @@ data class Pairing(
     }
 
     fun save(ctx: Context) = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
-        .putString("host", host).putInt("port", port).putString("fp", fingerprint)
+        .putString("host", host).putString("old_host", oldHost).putInt("port", port).putString("fp", fingerprint)
         .putString("pc", pcName).putString("id", id).putString("key", key)
         .apply()
 }

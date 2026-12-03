@@ -41,6 +41,7 @@ class LinkService : Service() {
     @Volatile private var down = false   // the last try failed: retries stay quiet in the notification
     @Volatile private var pcOff = false  // the PC said bye: wait for its knock instead of retrying often
     @Volatile private var knocks: DatagramSocket? = null
+    @Volatile private var knockFrom: String? = null // a knock's sender: tried first, it may be the PC's new address
     @Volatile private var screen: ScreenStreamer? = null // sharing this phone's screen with the PC (ScreenShare.kt)
     private val files by lazy { FileSender(this) }
     private val downloads by lazy { DownloadNotifier(this) }
@@ -70,7 +71,7 @@ class LinkService : Service() {
         if (worker?.isAlive != true) {
             running = true
             worker = Thread({ loop(pairing) }, "island-link").apply { start() }
-            Thread({ listenForKnocks(pairing) }, "island-link-knock").apply { isDaemon = true; start() }
+            Thread({ listenForKnocks() }, "island-link-knock").apply { isDaemon = true; start() }
         } else {
             tryNow() // the app was opened: don't make the user wait out the backoff
         }
@@ -145,29 +146,36 @@ class LinkService : Service() {
 
     /**
      * The PC knocks (a small UDP packet) when it starts or wakes up, so the phone doesn't have to keep
-     * asking. Only knocks from the paired PC's address count; a knock only starts the normal checked link.
+     * asking. The PC may have moved (USB tethering, hotspot, another Wi-Fi), so a knock from any address
+     * counts: it only starts the normal link, which checks the PC's fingerprint before anything is sent.
      */
-    private fun listenForKnocks(pairing: Pairing) {
+    private fun listenForKnocks() {
         val socket = runCatching { DatagramSocket(KNOCK_PORT) }.getOrNull() ?: return
         knocks = socket
         val buf = ByteArray(64)
         while (running) {
             val packet = DatagramPacket(buf, buf.size)
             if (runCatching { socket.receive(packet) }.isFailure) return // closed in onDestroy
-            if (packet.address?.hostAddress == pairing.host) {
-                pcOff = false
-                tryNow()
-            }
+            val from = packet.address?.hostAddress ?: continue
+            knockFrom = from
+            pcOff = false
+            tryNow()
         }
     }
 
     /** Connect, say hello, listen; on any drop wait a bit longer each time and retry. */
-    private fun loop(pairing: Pairing) {
+    private fun loop(paired: Pairing) {
+        var pairing = paired
         var backoffMs = 1_000L
         while (running) {
             publish(LinkStatus.CONNECTING, pairing.pcName, null)
             try {
-                Connection.open(pairing.host, pairing.port, pairing.fingerprint).use { c ->
+                val (host, conn) = openAny(pairing)
+                if (host != pairing.host) { // the PC moved: the next try, files and screen sharing go there
+                    pairing = pairing.copy(host = host, oldHost = pairing.host)
+                    pairing.save(this)
+                }
+                conn.use { c ->
                     c.send(JSONObject().put("t", "hello").put("id", pairing.id).put("key", pairing.key))
                     val reply = c.receive(HELLO_TIMEOUT_MS) ?: throw LinkError("The PC closed the connection.")
                     if (reply.optString("t") != "welcome") {
@@ -207,6 +215,24 @@ class LinkService : Service() {
                 sleeping = false
             }
         }
+    }
+
+    /**
+     * Opens the link at the first address that answers with the paired PC's fingerprint: a knock's
+     * sender, then where it answered last, then the address before (back on the old network).
+     */
+    private fun openAny(pairing: Pairing): Pair<String, Connection> {
+        val hosts = listOfNotNull(knockFrom, pairing.host, pairing.oldHost).filter { it.isNotEmpty() }.distinct()
+        knockFrom = null
+        var error: Exception? = null
+        for (h in hosts) {
+            try {
+                return h to Connection.open(h, pairing.port, pairing.fingerprint)
+            } catch (e: Exception) {
+                if (error == null || h == pairing.host) error = e // show the usual address's error, not a stray knock's
+            }
+        }
+        throw error ?: LinkError("No address to try.")
     }
 
     /**
