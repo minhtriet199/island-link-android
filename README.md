@@ -22,8 +22,11 @@ Pixel / Android side of **Island Link**: a light phone ↔ PC link for the Islan
 - Screen: share the phone's screen to the PC and control it from there with live touch (needs Island Link's
   Accessibility switch); the permission is kept between viewings
 - App updates sent from the PC, installed after you confirm
+- Hotspot: an icon and a Quick Settings tile that open Android's Hotspot & tethering page (Android lets only
+  system apps switch tethering on)
 
 Flutter (Dart) app, with a small native Android part for the always-on pieces. No Google Play Services. Pairs once by QR code with the PC helper:
-[island-link-pc](https://github.com/minhtriet199/island-link-pc). Same Wi-Fi only for now.
+[island-link-pc](https://github.com/minhtriet199/island-link-pc). Works on the same Wi-Fi, USB tethering or the
+phone's hotspot: when the PC's address changes, its knock tells the phone where it is now, no new QR needed.
 
 Status: just started.
