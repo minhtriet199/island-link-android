@@ -47,4 +47,5 @@
     <string name="dl_asking">%1$s will shut down in %2$s</string>
     <string name="dl_keep">Keep using</string>
     <string name="dl_shutdown">Shut down now</string>
+    <string name="hotspot_label">Hotspot</string>
 </resources>

@@ -61,6 +61,7 @@ class _HomeScreenState extends State<HomeScreen> {
       app('Settings', Art.settings, const Color(0xFFC9A27E), () => _open(const SettingsScreen())),
       // page 2: sharing usually starts from Island on the PC, Settings stays on the first page
       app('Screen', Art.screen, const Color(0xFF6FB7D6), () => _open(const ScreenScreen())),
+      app('Hotspot', Art.hotspot, const Color(0xFF9CC67A), Link.openHotspot),
     ];
   }
 

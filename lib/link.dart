@@ -76,6 +76,9 @@ abstract final class Link {
   static Future<bool> screenControlOn() async => await _methods.invokeMethod<bool>('screenControlOn') ?? false;
   static Future<void> openControlSettings() => _methods.invokeMethod('openControlSettings');
   static Future<void> shareScreen() => _methods.invokeMethod('shareScreen');
+
+  /// Android's Hotspot & tethering page: apps may not switch tethering on themselves.
+  static Future<void> openHotspot() => _methods.invokeMethod('openHotspot');
   static Future<bool> alertsOn() async => await _methods.invokeMethod<bool>('alertsOn') ?? true;
   static Future<void> setAlertsOn(bool on) => _methods.invokeMethod('setAlertsOn', on);
 

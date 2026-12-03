@@ -70,6 +70,10 @@ class MainActivity : FlutterActivity() {
                     startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
                     result.success(null)
                 }
+                "openHotspot" -> {
+                    Hotspot.open(this)
+                    result.success(null)
+                }
                 "screenControlOn" -> result.success(ControlService.isOn(this))
                 "openControlSettings" -> {
                     ScreenShareActivity.openControlSwitch(this) // straight to Island Link's own switch
