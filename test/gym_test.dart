@@ -30,4 +30,25 @@ void main() {
     expect(find.text('60'), findsNWidgets(2)); // the new row copies the one above
     expect(find.text('5'), findsNWidgets(2));
   });
+
+  testWidgets('a name not on the list: Add "…" button, Enter keeps exactly what was typed', (tester) async {
+    await tester.binding.setSurfaceSize(const Size(420, 1400));
+    await tester.pumpWidget(
+      MaterialApp(
+        home: GymScreen(day: '2026-12-05', data: FitData.parse('{"log":"","plan":null}')),
+      ),
+    );
+    await tester.tap(find.text('Add exercise'));
+    await tester.pumpAndSettle();
+    final box = find.descendant(of: find.byType(BottomSheet), matching: find.byType(TextField));
+    await tester.enterText(box, 'Smith  Machine Shrug');
+    await tester.pump();
+    expect(find.text('Add "smith machine shrug"'), findsOneWidget);
+    await tester.enterText(box, 'incline chest');
+    await tester.pump();
+    expect(find.text('incline chest press machine'), findsOneWidget); // words in any place match
+    await tester.testTextInput.receiveAction(TextInputAction.done);
+    await tester.pumpAndSettle();
+    expect(find.text('incline chest'), findsOneWidget); // Enter = what you typed, not the one hit
+  });
 }

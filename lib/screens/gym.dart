@@ -19,6 +19,12 @@ class GymScreen extends StatefulWidget {
 class _GymScreenState extends State<GymScreen> {
   static const lifts = [
     'bench press',
+    'incline chest press machine',
+    'chest press machine',
+    'pec deck fly',
+    'cable lateral raise',
+    'cable fly',
+    'one-arm cable tricep pushdown',
     'squat',
     'deadlift',
     'overhead press',
@@ -370,8 +376,9 @@ class _ExercisePickerState extends State<_ExercisePicker> {
 
   @override
   Widget build(BuildContext context) {
-    final q = _q.trim().toLowerCase();
-    final hits = widget.names.where((n) => n.contains(q)).toList();
+    final q = _q.trim().toLowerCase().replaceAll(RegExp(r'\s+'), ' ');
+    final words = q.split(' ');
+    final hits = widget.names.where((n) => words.every(n.contains)).toList(); // "incline chest" finds the machine
     return Padding(
       padding: EdgeInsets.fromLTRB(20, 18, 20, 12 + MediaQuery.viewInsetsOf(context).bottom),
       child: SizedBox(
@@ -380,18 +387,28 @@ class _ExercisePickerState extends State<_ExercisePicker> {
           children: [
             TextField(
               autofocus: true,
-              decoration: const InputDecoration(prefixIcon: Icon(Icons.search_rounded), hintText: 'Exercise'),
+              textCapitalization: TextCapitalization.none,
+              decoration: const InputDecoration(
+                prefixIcon: Icon(Icons.search_rounded),
+                hintText: 'Search, or type any exercise',
+              ),
               onChanged: (v) => setState(() => _q = v),
-              onSubmitted: (_) => Navigator.pop(context, hits.length == 1 ? hits.first : q),
+              onSubmitted: (_) => Navigator.pop(context, q), // Enter = exactly what you typed
             ),
             Expanded(
               child: ListView(
                 children: [
                   if (q.isNotEmpty && !hits.contains(q))
-                    ListTile(
-                      leading: const Icon(Icons.add_circle_rounded, color: Cozy.leaf),
-                      title: Text('"$q"'),
-                      onTap: () => Navigator.pop(context, q),
+                    Padding(
+                      padding: const EdgeInsets.only(top: 10, bottom: 4),
+                      child: BubbleButton(
+                        label: 'Add "$q"',
+                        icon: Icons.add_rounded,
+                        color: Cozy.leafLight,
+                        ledge: Cozy.leaf,
+                        height: 50,
+                        onPressed: () => Navigator.pop(context, q),
+                      ),
                     ),
                   for (final n in hits)
                     ListTile(
