@@ -8,5 +8,6 @@ import android.content.Intent
 class BootReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         if (Pairing.load(context) != null) LinkService.start(context)
+        FitReminder.schedule(context) // water reminder checks (plan.json "remind")
     }
 }

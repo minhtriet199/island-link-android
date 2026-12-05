@@ -8,6 +8,7 @@ import '../link.dart';
 import '../main.dart' show toast;
 import '../theme.dart';
 import '../widgets/page.dart';
+import 'gym.dart';
 
 /// Fitness: what's left today, tap-to-log foods, water, weight, gym, the week and your habits. Works offline; the
 /// link syncs with the PC's `fit` tracker on connect and after every entry (FitStore.kt). Arrows switch the day,
@@ -108,12 +109,17 @@ class _FitnessScreenState extends State<FitnessScreen> {
                     onWaterBack: () => _do(Fit.waterBack(d, _iso)),
                     onWeight: () => _askNumber('Weight', 'kg, after the toilet, before eating', 'weight'),
                     onSteps: () => _askNumber('Steps', 'from your phone or watch', 'steps'),
-                    onGym: _gymNote,
+                    onGym: () async {
+                      await Navigator.of(context).push(MaterialPageRoute(builder: (_) => GymScreen(day: _iso)));
+                      await _load();
+                    },
                   ),
                   const SizedBox(height: 16),
                   _Week(d: d, selected: _iso, onPick: (day) => setState(() => _day = day)),
                   const SizedBox(height: 16),
                   _HabitsCard(h: d.habits(DateTime.now()), goalKg: d.plan['goalKg'] as num),
+                  const SizedBox(height: 12),
+                  _WaterReminder(remind: (d.plan['remind'] as Map<String, dynamic>?) ?? const {}),
                   if (d.pending > 0) ...[
                     const SizedBox(height: 10),
                     Hint('${d.pending} waiting for your PC: they sync when it connects.'),
@@ -150,11 +156,6 @@ class _FitnessScreenState extends State<FitnessScreen> {
   Future<void> _askNumber(String title, String hint, String kind) async {
     final v = num.tryParse((await _ask(title, hint))?.replaceAll(',', '.') ?? '');
     if (v != null && v > 0) await _do(Fit.add(kind, _iso, {'val': v}));
-  }
-
-  Future<void> _gymNote() async {
-    final note = (await _ask('Gym', 'bench 60x5x4, squat 80x5', number: false))?.trim();
-    if (note != null && note.isNotEmpty) await _do(Fit.add('gym', _iso, {'note': note}));
   }
 
   /// Imports the ```fit``` block from the coach's reply (copied in the Claude app).
@@ -607,7 +608,7 @@ class _DayLog extends StatelessWidget {
   static String _line(Entry e) => switch (e['k']) {
     'food' when e['est'] == true => '${e['name']}  ·  ? kcal (coach)',
     'food' => '${e['name']}  ·  ${(e['kcal'] as num).round()} kcal  ·  ${(e['prot'] as num).round()} g',
-    'gym' => '🏋  ${e['note']}',
+    'gym' => '🏋  ${gymText(e)}',
     'weight' => '⚖  ${e['val']} kg',
     'water' => '💧  ${(e['val'] as num).round()} ml',
     'steps' => '👟  ${(e['val'] as num).round()} steps',
@@ -783,6 +784,40 @@ class _HabitsCard extends StatelessWidget {
               style: white,
             ),
         ],
+      ),
+    );
+  }
+}
+
+/// plan.json "remind": the phone's water reminder. Saved on the PC (the plan's home), so it needs the link.
+class _WaterReminder extends StatelessWidget {
+  const _WaterReminder({required this.remind});
+  final Map<String, dynamic> remind;
+
+  @override
+  Widget build(BuildContext context) {
+    final every = (remind['water'] as num?) ?? 90;
+    final from = remind['from'] ?? '08:00', to = remind['to'] ?? '22:00';
+    Future<void> set(num minutes) async {
+      final ok = await Link.send({
+        't': 'fitplan',
+        'plan': {
+          'remind': {...remind, 'water': minutes, 'from': from, 'to': to},
+        },
+      });
+      toast(
+        ok ? (minutes > 0 ? 'Water reminder every $minutes min.' : 'Water reminder off.') : "Your PC isn't connected.",
+      );
+    }
+
+    return CozyCard(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+      child: SwitchListTile(
+        value: every > 0,
+        activeThumbColor: Cozy.leaf,
+        title: Text('💧 Water reminder', style: Theme.of(context).textTheme.titleMedium),
+        subtitle: Text(every > 0 ? 'After $every min without water, $from–$to' : 'Off'),
+        onChanged: (on) => set(on ? 90 : 0),
       ),
     );
   }

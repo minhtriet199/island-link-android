@@ -78,4 +78,21 @@ void main() {
     expect(sent.firstWhere((e) => e['k'] == 'preset')['tags'], ['fried']);
     expect(await Fit.importCoach('no block here', today, d), isNull);
   });
+
+  test('gym sessions: summary like the PC, last time, best e1RM, open session', () {
+    final d = FitData.parse(store([
+      {'id': 'g1', 'mod': 1, 'day': '2026-12-01', 'time': '13:00', 'k': 'gym', 'start': '13:00', 'end': '14:00', 'items': [
+        {'name': 'bench', 'sets': [{'kg': 60, 'reps': 5}, {'kg': 60, 'reps': 5}, {'kg': 62.5, 'reps': 4}]},
+      ]},
+      {'id': 'g2', 'mod': 2, 'day': today, 'time': '18:00', 'k': 'gym', 'start': '18:00', 'items': [
+        {'name': 'bench', 'sets': [{'kg': 65, 'reps': 3}]},
+        {'name': 'treadmill', 'min': 20, 'speed': 6.5, 'incline': 8},
+      ], 'note': 'felt strong'},
+    ]));
+    expect(gymText(d.entries['g1']!), '13:00–14:00 bench 60×5×2 62.5×4');
+    expect(gymText(d.entries['g2']!), 'from 18:00 bench 65×3 · treadmill 20 min (6.5 km/h, 8% incline) · felt strong');
+    expect(d.openSession(today)?['id'], 'g2');
+    expect(d.lastTime('bench', 'g2')?['day'], '2026-12-01');
+    expect(d.bestLifts['bench']!.kg, 65); // e1RM 65×3 = 71.5 beats 62.5×4 = 70.8
+  });
 }

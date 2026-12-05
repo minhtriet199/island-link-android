@@ -55,6 +55,7 @@ class LinkService : Service() {
     override fun onCreate() {
         super.onCreate()
         current = this
+        FitReminder.schedule(this)
         registerReceiver(batteryChanged, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
         registerReceiver(unlocked, IntentFilter(Intent.ACTION_USER_PRESENT))
         getSystemService(ConnectivityManager::class.java).registerDefaultNetworkCallback(networkBack)
@@ -195,6 +196,7 @@ class LinkService : Service() {
                     backoffMs = 1_000L
                     sendBattery()
                     watching.forEach { send(JSONObject().put("t", "watch").put("what", it).put("on", true)) }
+                    FitStore.get(this).connected()
                     syncFit() // every connect: after a night away, the PC and phone catch up both ways
                     talk(c)
                 }

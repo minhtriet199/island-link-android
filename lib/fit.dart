@@ -17,6 +17,46 @@ String isoDay(DateTime d) => '${d.year}-${_pad2(d.month)}-${_pad2(d.day)}';
 String _pad2(int n) => n.toString().padLeft(2, '0');
 num _n(Object? v) => v is num ? v : 0;
 
+String _num(Object? v) => v is num && v == v.roundToDouble() ? '${v.round()}' : '${v ?? 0}';
+
+/// "60×5×3 62.5×4": equal sets in a row are counted.
+String setsText(List sets) {
+  final runs = <(String, int)>[];
+  for (final st in sets.cast<Map<String, dynamic>>()) {
+    final key = '${_num(st['kg'])}×${st['reps']}';
+    if (runs.isNotEmpty && runs.last.$1 == key) {
+      runs[runs.length - 1] = (key, runs.last.$2 + 1);
+    } else {
+      runs.add((key, 1));
+    }
+  }
+  return runs.map((r) => r.$2 > 1 ? '${r.$1}×${r.$2}' : r.$1).join(' ');
+}
+
+String itemText(Map<String, dynamic> it) {
+  if ((it['sets'] as List?)?.isNotEmpty ?? false) return '${it['name']} ${setsText(it['sets'] as List)}';
+  final extra = [
+    if (it['km'] != null) '${_num(it['km'])} km',
+    if (it['speed'] != null) '${_num(it['speed'])} km/h',
+    if (it['incline'] != null) '${_num(it['incline'])}% incline',
+  ];
+  return '${it['name']} ${_num(it['min'])} min${extra.isEmpty ? '' : ' (${extra.join(', ')})'}';
+}
+
+/// One line for a session, same as the PC's `fit`: "13:00–14:10 bench 60×5×3 · treadmill 20 min · felt strong".
+String gymText(Entry e) {
+  final span = e['start'] != null && e['end'] != null
+      ? '${e['start']}–${e['end']} '
+      : e['start'] != null
+      ? 'from ${e['start']} '
+      : '';
+  final parts = [
+    ...(e['items'] as List? ?? const []).cast<Map<String, dynamic>>().map(itemText),
+    if ((e['note'] as String? ?? '').isNotEmpty) e['note'] as String,
+  ];
+  return '$span${parts.join(' · ')}'.trim();
+}
+
 class DayTotals {
   const DayTotals(this.kcal, this.prot, this.water, this.steps);
   final num kcal, prot, water, steps;
@@ -119,6 +159,40 @@ class FitData {
         .where((e) => e['k'] == 'food' && e['est'] == true && (e['day'] as String).compareTo(since) >= 0)
         .toList()
       ..sort((a, b) => '${a['day']}${a['time']}'.compareTo('${b['day']}${b['time']}'));
+  }
+
+  // ── gym sessions: {"k":"gym","start","end","items":[{"name","sets":[{"kg","reps"}]} | {"name","min","km","speed","incline"}],"note"} ──
+
+  /// Today's open session (started, not finished).
+  Entry? openSession(String day) {
+    final open = on(day, 'gym').where((e) => e['start'] != null && e['end'] == null).toList();
+    return open.isEmpty ? null : open.last;
+  }
+
+  /// What you did on [name] the last time before [before] (a session id), for "last time: 60×5×3".
+  Map<String, dynamic>? lastTime(String name, String before) {
+    final sessions = entries.values.where((e) => e['k'] == 'gym' && e['id'] != before).toList()
+      ..sort((a, b) => '${b['day']}${b['time']}'.compareTo('${a['day']}${a['time']}'));
+    for (final s in sessions) {
+      for (final it in (s['items'] as List? ?? const []).cast<Map<String, dynamic>>()) {
+        if (it['name'] == name) return {...it, 'day': s['day']};
+      }
+    }
+    return null;
+  }
+
+  /// Exercise → its best set ever (by estimated 1-rep max, Epley).
+  Map<String, ({num kg, num reps, double e1rm})> get bestLifts {
+    final best = <String, ({num kg, num reps, double e1rm})>{};
+    for (final s in entries.values.where((e) => e['k'] == 'gym')) {
+      for (final it in (s['items'] as List? ?? const []).cast<Map<String, dynamic>>()) {
+        for (final st in (it['sets'] as List? ?? const []).cast<Map<String, dynamic>>()) {
+          final kg = _n(st['kg']), reps = _n(st['reps']), r = kg * (1 + reps / 30);
+          if (r > (best[it['name']]?.e1rm ?? 0)) best[it['name'] as String] = (kg: kg, reps: reps, e1rm: r.toDouble());
+        }
+      }
+    }
+    return best;
   }
 
   /// day → kg, the last weigh-in of each day.
@@ -238,7 +312,7 @@ abstract final class Fit {
 When I tell you what I ate, drank, weighed or trained, answer in 1-2 lines (what's left today + one food idea) and END with
 a code block I paste into my tracker app, exactly this shape (only the keys you need; Vietnamese-portion estimates):
 ```fit
-{"log":[{"k":"food","name":"pho-bo","kcal":450,"prot":30,"time":"12:30"},{"k":"weight","val":84.6},{"k":"water","val":250},{"k":"gym","note":"bench 60x5x4"}],
+{"log":[{"k":"food","name":"pho-bo","kcal":450,"prot":30,"time":"12:30"},{"k":"weight","val":84.6},{"k":"water","val":250},{"k":"gym","start":"13:00","end":"14:10","items":[{"name":"bench","sets":[{"kg":60,"reps":5},{"kg":60,"reps":5}]},{"name":"treadmill","min":20,"speed":6,"incline":8}],"note":"felt strong"}],
  "foods":[{"name":"pho-bo","kcal":450,"prot":30,"tags":[]}],
  "plan":{"kcal":2100,"note":"one-line note for me"}}
 ```
@@ -254,6 +328,7 @@ Saved foods: ${d.presetsByUse.take(20).map((e) => e['name']).join(', ')}
 Last 7 days:
 ${[for (var i = 6; i >= 0; i--) line(isoDay(now.subtract(Duration(days: i))))].join('\n')}
 Habits: streak ${h.streak}, on kcal ${h.onKcal}/${h.logged}, protein ${h.onProt}/${h.logged}, sugary ${h.sugar}, snacks ${h.snack}, late ${h.late}, gym ${h.gym}x$change.
+Best sets: ${(d.bestLifts.entries.toList()..sort((a, b) => b.value.e1rm.compareTo(a.value.e1rm))).take(5).map((b) => '${b.key} ${_num(b.value.kg)}×${b.value.reps} (e1RM ${b.value.e1rm.round()} kg)').join(', ')}
 
 Say hi in one line and tell me the one thing to focus on today.""";
   }
@@ -296,6 +371,10 @@ Say hi in one line and tell me the one thing to focus on today.""";
         if (kind == 'food') ...{'name': _food(e['name']), 'kcal': _n(e['kcal']), 'prot': _n(e['prot'])},
         if (e['val'] != null) 'val': _n(e['val']),
         if (e['note'] != null) 'note': '${e['note']}',
+        if (kind == 'gym') ...{
+          for (final k in ['start', 'end', 'items'])
+            if (e[k] != null) k: e[k],
+        },
       };
       final time = e['time'] as String?;
       final okTime = time != null && RegExp(r'^\d{1,2}:\d{2}$').hasMatch(time);
