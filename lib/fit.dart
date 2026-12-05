@@ -313,11 +313,30 @@ EVERY log entry has "day" (YYYY-MM-DD) and "time" (HH:MM): use what I say ("yest
  "plan":{"kcal":2100,"note":"one-line note for me"}}
 ```
 "foods" saves new foods so I can tap them next time (tags: sugar, snack, fried, drink, instant). "fix" fills in foods I
-logged by name only: {"fix":[{"id":"<id>","kcal":650,"prot":35}]}. Use "plan" only to change targets: no drop in the
-7-day weight for 2 weeks = kcal -150, losing over 1 kg a week = kcal +150, and say why in "note".""";
+logged by name only: {"fix":[{"id":"<id>","kcal":650,"prot":35}]}.
+"plan" changes targets. Lasting ones at the top level: no drop in the 7-day weight for 2 weeks = kcal -150, losing over
+1 kg a week = kcal +150, and say why in "note". A plan for certain days goes in "days" (only those dates change):
+"plan":{"days":{"2026-12-06":{"kcal":1900,"protein":170,"note":"after the cheat day: walk 30 min, no snacks"}}}
+(keys: kcal, protein, waterMl, steps, note; null removes a day's plan). After a cheat day: never starve, at most
+-300 kcal for 1-2 days, high protein, water, a walk.""";
+
+  /// One day in full for the coach: totals vs that day's plan, every food, the workout, water and weight.
+  static String dayDetail(FitData d, String iso) {
+    final x = d.totals(iso), p = d.planFor(iso), kg = d.weights[iso];
+    final name = const ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'][DateTime.parse(iso).weekday - 1];
+    return [
+      '$iso ($name): ${x.kcal.round()} / ${p['kcal']} kcal, ${x.prot.round()} / ${p['protein']} g protein, '
+          '${x.water.round()} ml water${kg != null ? ', $kg kg' : ''}',
+      for (final e in d.on(iso, 'food'))
+        '  - ${e['time']} ${e['name']} ${e['est'] == true ? '? kcal' : '${_n(e['kcal']).round()} kcal ${_n(e['prot']).round()} g'}',
+      for (final e in d.on(iso, 'gym')) '  - gym: ${gymText(e)}',
+      if ((d.plan['days'] as Map?)?[iso] case final Map<String, dynamic> dp) '  - plan for this day: ${jsonEncode(dp)}',
+    ].join('\n');
+  }
 
   /// The first message of a phone coach chat: rules + a fixed-size brief (never the whole history), like `fit brief`.
-  static String brief(FitData d) {
+  /// [days] = days you picked to look at in full (at most 14); [ask] = what you want (check-in when empty).
+  static String brief(FitData d, {List<String> days = const [], String ask = ''}) {
     final now = DateTime.now(), today = isoDay(now), p = d.planFor(today), t = d.totals(today), h = d.habits(now);
     String line(String iso) {
       final x = d.totals(iso);
@@ -340,7 +359,8 @@ ${[for (var i = 6; i >= 0; i--) isoDay(now.subtract(Duration(days: i)))].where((
 Habits: streak ${h.streak}, on kcal ${h.onKcal}/${h.logged}, protein ${h.onProt}/${h.logged}, sugary ${h.sugar}, snacks ${h.snack}, late ${h.late}, gym ${h.gym}x$change.
 Best sets: ${(d.bestLifts.entries.toList()..sort((a, b) => b.value.e1rm.compareTo(a.value.e1rm))).take(5).map((b) => '${b.key} ${_num(b.value.kg)}×${b.value.reps} (e1RM ${b.value.e1rm.round()} kg)').join(', ')}
 
-Say hi in one line and tell me the one thing to focus on today.""";
+${days.isEmpty ? '' : '\nThe days I picked, in full:\n${(days.toList()..sort()).take(14).map((iso) => dayDetail(d, iso)).join('\n')}\n'}
+${ask.isEmpty ? 'Say hi in one line and tell me the one thing to focus on today.' : ask}""";
   }
 
   /// Opens a new chat in the Claude app with [text] (falls back to Android's share sheet).

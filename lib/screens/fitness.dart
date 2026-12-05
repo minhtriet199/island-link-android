@@ -7,6 +7,7 @@ import '../link.dart';
 import '../main.dart' show toast;
 import '../theme.dart';
 import '../widgets/page.dart';
+import 'fit_plan.dart';
 import 'gym.dart';
 
 /// Fitness: what's left today, tap-to-log foods, water, weight, gym, the week and your habits. Works offline; the
@@ -82,7 +83,15 @@ class _FitnessScreenState extends State<FitnessScreen> {
                           color: Cozy.sky,
                           ledge: const Color(0xFF5FB3AB),
                           height: 52,
-                          onPressed: () => Fit.askClaude(Fit.brief(d)),
+                          onPressed: () => showModalBottomSheet<void>(
+                            context: context,
+                            backgroundColor: Cozy.paper,
+                            isScrollControlled: true,
+                            shape: const RoundedRectangleBorder(
+                              borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
+                            ),
+                            builder: (_) => AskCoachSheet(d: d),
+                          ),
                         ),
                       ),
                       const SizedBox(width: 10),
@@ -97,6 +106,16 @@ class _FitnessScreenState extends State<FitnessScreen> {
                         ),
                       ),
                     ],
+                  ),
+                  Center(
+                    child: TextButton.icon(
+                      onPressed: () async {
+                        await Navigator.of(context).push(MaterialPageRoute(builder: (_) => PlanScreen(d: d)));
+                        await _load();
+                      },
+                      icon: const Icon(Icons.event_note_rounded, color: Cozy.leafDark),
+                      label: Text('Plan: targets and day plans', style: Theme.of(context).textTheme.titleSmall),
+                    ),
                   ),
                   const SizedBox(height: 16),
                   _Foods(d: d, onEat: (p) => _do(Fit.eat(p, _iso)), onNew: _newFood, onSearch: _pickFood),
