@@ -109,7 +109,11 @@ class _FitnessScreenState extends State<FitnessScreen> {
                     onWeight: () => _askNumber('Weight', 'kg, after the toilet, before eating', 'weight'),
                     onSteps: () => _askNumber('Steps', 'from your phone or watch', 'steps'),
                     onGym: () async {
-                      await Navigator.of(context).push(MaterialPageRoute(builder: (_) => GymScreen(day: _iso)));
+                      await Navigator.of(context).push(
+                        MaterialPageRoute(
+                          builder: (_) => GymScreen(day: _iso, data: d),
+                        ),
+                      );
                       await _load();
                     },
                   ),
@@ -212,10 +216,17 @@ class _FitnessScreenState extends State<FitnessScreen> {
   /// Edit one entry: its time and what it holds (food: name, kcal, protein · gym: note · others: the number).
   Future<void> _edit(Entry e) async {
     final kind = e['k'] as String;
+    if (kind == 'gym') {
+      await Navigator.of(context).push(
+        MaterialPageRoute(
+          builder: (_) => GymScreen(day: _iso, data: _data!, entry: e),
+        ),
+      );
+      return _load();
+    }
     String text(Object? v) => v is num && v == v.roundToDouble() ? '${v.round()}' : '${v ?? ''}';
     final fields = switch (kind) {
       'food' => {'name': 'Food', 'kcal': 'kcal', 'prot': 'protein g'},
-      'gym' => {'note': 'Workout'},
       _ => {
         'val': {'weight': 'kg', 'water': 'ml', 'steps': 'steps', 'waist': 'cm'}[kind] ?? 'value',
       },
