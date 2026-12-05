@@ -4,7 +4,7 @@ import 'package:flutter/material.dart';
 import '../theme.dart';
 
 /// Which little drawing an icon shows.
-enum Art { downloads, remote, screen, alerts, music, power, terminal, files, clipboard, settings, hotspot }
+enum Art { downloads, remote, screen, alerts, music, power, terminal, files, clipboard, settings, hotspot, fitness }
 
 /// One app on the home grid: squircle tile, drawing, label, optional red badge. Squishes when tapped.
 class AppIcon extends StatefulWidget {
@@ -268,6 +268,12 @@ class _ArtPainter extends CustomPainter {
             ..lineTo(32, 48),
           stroke(_ink, 4),
         );
+      case Art.fitness: // apple with a leaf
+        canvas.drawCircle(const Offset(19, 31), 13, fill(const Color(0xFFE5483B)));
+        canvas.drawCircle(const Offset(33, 31), 13, fill(const Color(0xFFE5483B)));
+        canvas.drawCircle(const Offset(20, 27), 4, fill(const Color(0x55FFFFFF)));
+        canvas.drawLine(const Offset(26, 19), const Offset(27, 9), stroke(_ink, 3.5));
+        canvas.drawOval(const Rect.fromLTRB(28, 6, 42, 14), fill(const Color(0xFF5FB36A)));
       case Art.settings: // two slider knobs
         for (final (y, x, c) in [(16.0, 32.0, const Color(0xFFF29A7B)), (34.0, 18.0, const Color(0xFF8ED6CF))]) {
           canvas.drawLine(Offset(8, y), Offset(44, y), stroke(_cream, 5));

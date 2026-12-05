@@ -10,6 +10,7 @@ import '../widgets/page.dart';
 import 'alerts.dart';
 import 'clipboard.dart';
 import 'downloads.dart';
+import 'fitness.dart';
 import 'music.dart';
 import 'power.dart';
 import 'remote.dart';
@@ -62,6 +63,7 @@ class _HomeScreenState extends State<HomeScreen> {
       // page 2: sharing usually starts from Island on the PC, Settings stays on the first page
       app('Screen', Art.screen, const Color(0xFF6FB7D6), () => _open(const ScreenScreen())),
       app('Hotspot', Art.hotspot, const Color(0xFF9CC67A), Link.openHotspot),
+      app('Fitness', Art.fitness, const Color(0xFFF6C1B0), () => _open(const FitnessScreen())),
     ];
   }
 

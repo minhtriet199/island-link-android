@@ -102,6 +102,11 @@ class LinkService : Service() {
         super.onDestroy()
     }
 
+    /** Fitness log: hand the outbox to the PC and get its news (FitStore). No-op while offline: the next connect does it. */
+    fun syncFit() {
+        if (connection != null) send(FitStore.get(this).request())
+    }
+
     /** Queues one message to the PC; false when there's no link right now. */
     fun send(msg: JSONObject): Boolean {
         if (msg.optString("t") == "watch") {
@@ -190,6 +195,7 @@ class LinkService : Service() {
                     backoffMs = 1_000L
                     sendBattery()
                     watching.forEach { send(JSONObject().put("t", "watch").put("what", it).put("on", true)) }
+                    syncFit() // every connect: after a night away, the PC and phone catch up both ways
                     talk(c)
                 }
                 if (!running) return
@@ -252,6 +258,10 @@ class LinkService : Service() {
                 "screen" -> if (msg.optBoolean("on")) askForScreen() else screen?.stop()
                 "update" -> offerUpdate(msg.optString("name"))
                 "pong" -> Unit
+                "fit" -> {
+                    if (FitStore.get(this).receive(msg)) syncFit()
+                    LinkEvents.message("""{"t":"fit"}""") // the open screen re-reads the store
+                }
                 "error" -> if (msg.optString("msg") == "unpaired") return forgotten()
                 "dl" -> {
                     LinkEvents.lastDownload = msg.toString()

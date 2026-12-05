@@ -24,6 +24,8 @@ Pixel / Android side of **Island Link**: a light phone ↔ PC link for the Islan
 - App updates sent from the PC, installed after you confirm
 - Hotspot: an icon and a Quick Settings tile that open Android's Hotspot & tethering page (Android lets only
   system apps switch tethering on)
+- Fitness: kcal / protein / water left today, tap-to-log foods, weight, gym, steps, the week and your eating habits.
+  Works offline and syncs with the PC's `fit` tracker on every connect and after every entry
 
 Flutter (Dart) app, with a small native Android part for the always-on pieces. No Google Play Services. Pairs once by QR code with the PC helper:
 [island-link-pc](https://github.com/minhtriet199/island-link-pc). Works on the same Wi-Fi, USB tethering or the

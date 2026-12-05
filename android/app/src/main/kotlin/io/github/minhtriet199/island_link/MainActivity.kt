@@ -64,6 +64,12 @@ class MainActivity : FlutterActivity() {
                 }
                 "send" -> result.success(LinkService.current?.send(JSONObject(call.arguments as String)) ?: false)
                 "lastDownload" -> result.success(LinkEvents.lastDownload)
+                "fitRead" -> result.success(FitStore.get(this).read())
+                "fitAdd" -> {
+                    FitStore.get(this).add(call.arguments as String)
+                    LinkService.current?.syncFit()
+                    result.success(true)
+                }
                 "terminalAllowed" -> result.success(LinkEvents.terminal)
                 "alertsAccess" -> result.success(alertsAccess())
                 "openAlertsAccess" -> {
