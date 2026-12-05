@@ -9,8 +9,6 @@ import 'dart:math';
 
 import 'package:flutter/services.dart';
 
-import 'link.dart';
-
 typedef Entry = Map<String, dynamic>;
 
 String isoDay(DateTime d) => '${d.year}-${_pad2(d.month)}-${_pad2(d.day)}';
@@ -42,6 +40,87 @@ String itemText(Map<String, dynamic> it) {
   ];
   return '${it['name']} ${_num(it['min'])} min${extra.isEmpty ? '' : ' (${extra.join(', ')})'}';
 }
+
+/// Burned kcal: EXTRA over resting = (MET − 1) × kg × hours (the food target already covers resting and normal life).
+/// METs from the Compendium of Physical Activities; the first keyword match wins. Same table + maths as the PC's
+/// `fit` (METS / burn_of): keep them alike.
+const _mets = <(List<String>, double)>[
+  (['moving', 'furniture', 'carry', 'box'], 5.8),
+  (['heavy clean', 'scrub'], 4.0),
+  (['vacuum', 'mop', 'sweep', 'clean'], 3.3),
+  (['jump rope'], 11.0),
+  (['stairs'], 8.8),
+  (['run', 'jog'], 8.3),
+  (['football', 'soccer'], 7.0),
+  (['row'], 7.0),
+  (['bike', 'cycl'], 6.8),
+  (['basketball'], 6.5),
+  (['swim'], 6.0),
+  (['hike'], 6.0),
+  (['badminton'], 5.5),
+  (['dance'], 5.0),
+  (['elliptical'], 5.0),
+  (['brisk'], 4.3),
+  (['walk', 'treadmill'], 3.5),
+  (['yoga'], 2.5),
+  (['stretch'], 2.3),
+];
+const _liftMet = 3.5, _otherMet = 3.5;
+
+double metFor(String name, [num? speed, num? incline]) {
+  if (speed != null && speed > 0) {
+    // treadmill / walk / run with a speed: ACSM equations (m/min, grade)
+    final v = speed * 1000 / 60, g = (incline ?? 0) / 100;
+    return (3.5 + (speed < 8 ? 0.1 * v + 1.8 * v * g : 0.2 * v + 0.9 * v * g)) / 3.5;
+  }
+  final n = name.toLowerCase();
+  for (final (keys, met) in _mets) {
+    if (keys.any(n.contains)) return met;
+  }
+  return _otherMet;
+}
+
+int _span(String a, String b) {
+  int m(String t) => int.parse(t.split(':')[0]) * 60 + int.parse(t.split(':')[1]);
+  return (m(b) - m(a)) % (24 * 60);
+}
+
+/// Extra kcal one activity ("move") or gym session burned; a "burn" the coach set wins.
+int burnOf(Entry e, num kg) {
+  if (e['burn'] != null) return _n(e['burn']).round();
+  double kcal(double met, num minutes) => max(met - 1, 0) * kg * minutes / 60;
+  switch (e['k']) {
+    case 'move':
+      return kcal(metFor('${e['name']}'), _n(e['min'])).round();
+    case 'gym':
+      final items = (e['items'] as List? ?? const []).cast<Map<String, dynamic>>();
+      final cardio = items.where((i) => _n(i['min']) > 0).toList();
+      final sets = items.fold<int>(0, (a, i) => a + ((i['sets'] as List?)?.length ?? 0));
+      final cardioMin = cardio.fold<num>(0, (a, i) => a + _n(i['min']));
+      final span = e['start'] != null && e['end'] != null ? _span('${e['start']}', '${e['end']}') : sets * 2.5;
+      final liftMin = sets > 0 ? max(span - cardioMin, 0) : 0;
+      return (cardio.fold<double>(
+                0,
+                (a, i) => a + kcal(metFor('${i['name']}', i['speed'] as num?, i['incline'] as num?), _n(i['min'])),
+              ) +
+              kcal(_liftMet, liftMin))
+          .round();
+    default:
+      return 0;
+  }
+}
+
+/// kcal left as a range: food numbers are estimates (±10 %, at least ±100), rounded to 50. Same rule as `fit`.
+(int, int) leftRange(num target, num eaten) {
+  final left = target - eaten, spread = max(100, 0.1 * eaten);
+  int r(num x) => (x / 50).round() * 50;
+  return (r(left - spread), r(left + spread));
+}
+
+/// "about 850–1100 left" / "over by about 100–350".
+String leftText((int, int) r) => r.$2 < 0 ? 'over by ~${-r.$2}–${-r.$1}' : '~${max(r.$1, 0)}–${r.$2}';
+
+String moveText(Entry e) => '${e['name']} ${_num(_n(e['min']))} min';
 
 /// One line for a session, same as the PC's `fit`: "13:00–14:10 bench 60×5×3 · treadmill 20 min · felt strong".
 String gymText(Entry e) {
@@ -123,6 +202,18 @@ class FitData {
   List<Entry> on(String day, [String? kind]) =>
       entries.values.where((e) => e['day'] == day && (kind == null || e['k'] == kind)).toList()
         ..sort((a, b) => '${a['time']}${a['mod']}'.compareTo('${b['time']}${b['mod']}'));
+
+  /// Your weight on [day] (last weigh-in up to then), for burn estimates.
+  num kgOn(String day) {
+    final w = weights.entries.where((e) => e.key.compareTo(day) <= 0).toList()..sort((a, b) => a.key.compareTo(b.key));
+    return w.isEmpty ? _n(plan['startKg'] ?? 85) : w.last.value;
+  }
+
+  /// Extra kcal burned on [day] by workouts and activities (info only: the target doesn't grow).
+  int burned(String day) {
+    final kg = kgOn(day);
+    return [...on(day, 'gym'), ...on(day, 'move')].fold(0, (a, e) => a + burnOf(e, kg));
+  }
 
   DayTotals totals(String day) {
     final food = on(day, 'food');
@@ -308,6 +399,7 @@ EVERY log entry has "day" (YYYY-MM-DD) and "time" (HH:MM): use what I say ("yest
 {"log":[{"day":"2026-12-05","time":"12:30","k":"food","name":"pho-bo","kcal":450,"prot":30},
         {"day":"2026-12-05","time":"07:10","k":"weight","val":84.6},
         {"day":"2026-12-05","time":"15:00","k":"water","val":250},
+        {"day":"2026-12-05","time":"18:00","k":"move","name":"heavy cleaning","min":60},
         {"day":"2026-12-05","time":"18:00","k":"gym","start":"18:00","end":"19:10","items":[{"name":"bench press","sets":[{"kg":60,"reps":5},{"kg":60,"reps":5}]},{"name":"treadmill","min":20,"speed":6,"incline":8}],"note":"felt strong"}],
  "foods":[{"name":"pho-bo","kcal":450,"prot":30,"tags":[]}],
  "plan":{"kcal":2100,"note":"one-line note for me"}}
@@ -318,7 +410,12 @@ logged by name only: {"fix":[{"id":"<id>","kcal":650,"prot":35}]}.
 1 kg a week = kcal +150, and say why in "note". A plan for certain days goes in "days" (only those dates change):
 "plan":{"days":{"2026-12-06":{"kcal":1900,"protein":170,"note":"after the cheat day: walk 30 min, no snacks"}}}
 (keys: kcal, protein, waterMl, steps, note; null removes a day's plan). After a cheat day: never starve, at most
--300 kcal for 1-2 days, high protein, water, a walk.""";
+-300 kcal for 1-2 days, high protein, water, a walk.
+"move" = activity outside the gym (walk, cleaning, moving stuff, sport): name + minutes; the app estimates kcal burned
+from my weight (add "burn" only if you know better; gym entries can carry "burn" too). When I say I WILL do something
+("cleaning at 6pm"), log it now at that time and tell me to delete it if I skip it. Burned kcal is info: don't raise
+my food target for it (it already counts normal activity); only after a very big day (600+) suggest +200 kcal of
+protein food. kcal left is a range (food numbers are estimates): talk in ranges ("about 850-1100 left").""";
 
   /// One day in full for the coach: totals vs that day's plan, every food, the workout, water and weight.
   static String dayDetail(FitData d, String iso) {
@@ -329,7 +426,8 @@ logged by name only: {"fix":[{"id":"<id>","kcal":650,"prot":35}]}.
           '${x.water.round()} ml water${kg != null ? ', $kg kg' : ''}',
       for (final e in d.on(iso, 'food'))
         '  - ${e['time']} ${e['name']} ${e['est'] == true ? '? kcal' : '${_n(e['kcal']).round()} kcal ${_n(e['prot']).round()} g'}',
-      for (final e in d.on(iso, 'gym')) '  - gym: ${gymText(e)}',
+      for (final e in d.on(iso, 'gym')) '  - gym: ${gymText(e)} (~${burnOf(e, d.kgOn(iso))} kcal burned)',
+      for (final e in d.on(iso, 'move')) '  - ${e['time']} ${moveText(e)} (~${burnOf(e, d.kgOn(iso))} kcal burned)',
       if ((d.plan['days'] as Map?)?[iso] case final Map<String, dynamic> dp) '  - plan for this day: ${jsonEncode(dp)}',
     ].join('\n');
   }
@@ -342,7 +440,8 @@ logged by name only: {"fix":[{"id":"<id>","kcal":650,"prot":35}]}.
       final x = d.totals(iso);
       final kg = d.weights[iso];
       return '$iso: ${x.kcal.round()} kcal, ${x.prot.round()} g protein, ${x.water.round()} ml'
-          '${kg != null ? ', $kg kg' : ''}${d.on(iso, 'gym').isNotEmpty ? ', gym' : ''}';
+          '${kg != null ? ', $kg kg' : ''}${d.on(iso, 'gym').isNotEmpty ? ', gym' : ''}'
+          '${d.burned(iso) > 0 ? ', burned ~${d.burned(iso)}' : ''}';
     }
 
     final note = p['note'] as String? ?? '';
@@ -350,7 +449,7 @@ logged by name only: {"fix":[{"id":"<id>","kcal":650,"prot":35}]}.
     return """${rules(p)}
 
 Plan: ${p['kcal']} kcal, ${p['protein']} g protein, ${p['waterMl']} ml water, ${p['steps']} steps, late eating after ${p['lateHour']}:00.${note.isEmpty ? '' : '\nCurrent note: $note'}
-${d.waiting.isEmpty ? '' : 'FIRST estimate these foods I logged by name only (put them in "fix"):\n${d.waiting.map((e) => '- id ${e['id']}: ${e['day']} ${e['time']} ${e['name']}').join('\n')}\n'}Today so far: ${t.kcal.round()} kcal, ${t.prot.round()} g protein, ${t.water.round()} ml water.
+${d.waiting.isEmpty ? '' : 'FIRST estimate these foods I logged by name only (put them in "fix"):\n${d.waiting.map((e) => '- id ${e['id']}: ${e['day']} ${e['time']} ${e['name']}').join('\n')}\n'}Today so far: ${t.kcal.round()} kcal (left ${leftText(leftRange(p['kcal'] as num, t.kcal))}), ${t.prot.round()} g protein, ${t.water.round()} ml water${d.burned(today) > 0 ? ', ~${d.burned(today)} kcal burned moving' : ''}.
 ${d.on(today, 'food').map((e) => '- ${e['time']} ${e['name']} ${e['est'] == true ? '? kcal' : '${_n(e['kcal']).round()} kcal ${_n(e['prot']).round()} g'}').join('\n')}
 Saved foods: ${d.presetsByUse.take(20).map((e) => e['name']).join(', ')}
 
@@ -363,10 +462,15 @@ ${days.isEmpty ? '' : '\nThe days I picked, in full:\n${(days.toList()..sort()).
 ${ask.isEmpty ? 'Say hi in one line and tell me the one thing to focus on today.' : ask}""";
   }
 
+  /// Saves a plan.json change (Plan screen, coach Import): shown at once, queued for the PC like log entries.
+  /// True when the PC is connected right now (otherwise it goes on the next connect).
+  static Future<bool> savePlan(Map<String, Object?> patch) async =>
+      await _methods.invokeMethod<bool>('fitPlan', jsonEncode(patch)) ?? false;
+
   /// Opens a new chat in the Claude app with [text] (falls back to Android's share sheet).
   static Future<void> askClaude(String text) => _methods.invokeMethod('askClaude', text);
 
-  static const _kinds = {'food', 'weight', 'water', 'steps', 'waist', 'gym'};
+  static const _kinds = {'food', 'weight', 'water', 'steps', 'waist', 'gym', 'move'};
   static String _food(Object? name) => '${name ?? ''}'.trim().toLowerCase().replaceAll(RegExp(r'[\s,]+'), '-');
 
   /// Imports the ```fit``` block the coach wrote (pasted by you into the Import box). Returns a summary, or null if none found.
@@ -397,14 +501,17 @@ ${ask.isEmpty ? 'Say hi in one line and tell me the one thing to focus on today.
     for (final e in (j['log'] as List? ?? const []).whereType<Map<String, dynamic>>()) {
       final kind = e['k'] as String? ?? '';
       if (!_kinds.contains(kind)) continue;
-      final fields = {
-        if (kind == 'food') ...{'name': _food(e['name']), 'kcal': _n(e['kcal']), 'prot': _n(e['prot'])},
-        if (e['val'] != null) 'val': _n(e['val']),
-        if (e['note'] != null) 'note': '${e['note']}',
-        if (kind == 'gym') ...{
-          for (final k in ['start', 'end', 'items'])
-            if (e[k] != null) k: e[k],
+      final fields = <String, Object?>{
+        ...switch (kind) {
+          'food' => {'name': _food(e['name']), 'kcal': _n(e['kcal']), 'prot': _n(e['prot'])},
+          'gym' => {
+            for (final k in ['start', 'end', 'items']) k: ?e[k],
+          },
+          'move' => {'name': '${e['name'] ?? 'activity'}', 'min': _n(e['min'])},
+          _ => {'val': _n(e['val'])},
         },
+        if (e['note'] != null) 'note': '${e['note']}',
+        if (e['burn'] != null && (kind == 'gym' || kind == 'move')) 'burn': _n(e['burn']),
       };
       final time = e['time'] as String?;
       final okTime = time != null && RegExp(r'^\d{1,2}:\d{2}$').hasMatch(time);
@@ -425,12 +532,12 @@ ${ask.isEmpty ? 'Say hi in one line and tell me the one thing to focus on today.
     }
     final plan = j['plan'];
     final hasPlan = plan is Map<String, dynamic> && plan.isNotEmpty;
-    final planSent = hasPlan && await Link.send({'t': 'fitplan', 'plan': plan});
+    final planSent = hasPlan && await savePlan(plan);
     return [
       if (logs > 0) '$logs logged',
       if (fixed > 0) '$fixed filled in',
       if (foods > 0) '$foods food${foods == 1 ? '' : 's'} saved',
-      if (hasPlan) planSent ? 'plan updated' : 'plan needs your PC connected',
+      if (hasPlan) planSent ? 'plan updated' : 'plan saved, syncs when your PC connects',
     ].join(' · ');
   }
 }

@@ -82,14 +82,11 @@ void main() {
     await tester.enterText(find.widgetWithText(TextField, 'kcal'), '2000');
     await tester.tap(find.text('Save'));
     await tester.pumpAndSettle();
-    final sent = jsonDecode(calls.singleWhere((c) => c.$1 == 'send').$2) as Map<String, dynamic>;
+    final sent = jsonDecode(calls.singleWhere((c) => c.$1 == 'fitPlan').$2) as Map<String, dynamic>;
     expect(sent, {
-      't': 'fitplan',
-      'plan': {
-        'days': {
-          today: {'kcal': 2000, 'note': 'light day'},
-        },
+      'days': {
+        today: {'kcal': 2000, 'note': 'light day'},
       },
-    });
+    }); // queued on the phone, so it saves even with the PC away
   });
 }

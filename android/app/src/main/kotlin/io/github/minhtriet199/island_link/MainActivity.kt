@@ -65,6 +65,11 @@ class MainActivity : FlutterActivity() {
                 "send" -> result.success(LinkService.current?.send(JSONObject(call.arguments as String)) ?: false)
                 "lastDownload" -> result.success(LinkEvents.lastDownload)
                 "fitRead" -> result.success(FitStore.get(this).read())
+                "fitPlan" -> {
+                    FitStore.get(this).patchPlan(call.arguments as String)
+                    LinkService.current?.syncFit()
+                    result.success(LinkService.current?.isConnected() == true)
+                }
                 "fitAdd" -> {
                     FitStore.get(this).add(call.arguments as String)
                     LinkService.current?.syncFit()

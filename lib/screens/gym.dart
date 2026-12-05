@@ -160,7 +160,16 @@ class _GymScreenState extends State<GymScreen> {
                   child: _TimeButton(label: 'End', time: _hm(_end), onTap: () => _pickTime(false)),
                 ),
                 const SizedBox(width: 10),
-                Text('$mins min', style: t.titleMedium?.copyWith(color: Cozy.leafDark)),
+                Column(
+                  children: [
+                    Text('$mins min', style: t.titleMedium?.copyWith(color: Cozy.leafDark)),
+                    // live estimate from what's filled in so far (burnOf: same maths as the PC)
+                    Text(
+                      '🔥 ~${burnOf({'k': 'gym', 'start': _hm(_start), 'end': _hm(_end), 'items': _items}, widget.data.kgOn(widget.day))}',
+                      style: t.bodySmall,
+                    ),
+                  ],
+                ),
               ],
             ),
           ),

@@ -72,7 +72,7 @@ void main() {
  "plan":{"kcal":2100}}
 ```""";
     final done = await Fit.importCoach(reply, today, d);
-    expect(done, '1 logged · 1 filled in · 1 food saved · plan needs your PC connected');
+    expect(done, '1 logged · 1 filled in · 1 food saved · plan saved, syncs when your PC connects');
     expect(sent.firstWhere((e) => e['k'] == 'food' && e['name'] == 'pho-bo')['time'], '09:05');
     expect(sent.firstWhere((e) => e['id'] == 'w1')['est'], false);
     expect(sent.firstWhere((e) => e['k'] == 'preset')['tags'], ['fried']);
@@ -113,5 +113,42 @@ void main() {
     expect(sent[0]['time'], '20:15');
     expect(sent[1]['day'], today);
     expect(sent[1]['time'], '07:05');
+  });
+
+  // Same numbers as the PC's `fit` (burn_of / left_range): the two must agree.
+  test('burn and kcal-left range match the PC', () {
+    expect(burnOf({'k': 'move', 'name': 'vacuum', 'min': 30}, 85), 98);
+    expect(burnOf({'k': 'move', 'name': 'moving stuff', 'min': 60}, 85), 408);
+    expect(burnOf({'k': 'move', 'name': 'walking around + vacuum', 'min': 30}, 85), 98);
+    expect(burnOf({'k': 'gym', 'items': [{'name': 'treadmill', 'min': 20, 'speed': 6, 'incline': 8}]}, 85), 198);
+    expect(
+      burnOf({'k': 'gym', 'start': '13:00', 'end': '15:00', 'items': [
+        {'name': 'bench', 'sets': [{'kg': 60, 'reps': 5}, {'kg': 60, 'reps': 5}, {'kg': 60, 'reps': 5}]},
+        {'name': 'treadmill', 'min': 20, 'speed': 6, 'incline': 8},
+      ]}, 85),
+      552,
+    );
+    expect(burnOf({'k': 'move', 'name': 'x', 'min': 10, 'burn': 123}, 85), 123);
+    expect(leftRange(2200, 1220), (850, 1100));
+    expect(leftText(leftRange(2200, 2600)), 'over by ~150–650');
+  });
+
+  test('activity from the coach imports with its time, and counts as burned', () async {
+    final sent = <Map<String, dynamic>>[];
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger.setMockMethodCallHandler(
+      const MethodChannel('island_link/link'),
+      (call) async {
+        if (call.method == 'fitAdd') sent.add(jsonDecode(call.arguments as String) as Map<String, dynamic>);
+        return false;
+      },
+    );
+    await Fit.importCoach('''```fit
+{"log":[{"day":"$today","time":"18:00","k":"move","name":"heavy cleaning","min":60}]}
+```''', today, FitData.parse(store([])));
+    expect(sent.single, containsPair('k', 'move'));
+    expect(sent.single['time'], '18:00');
+    expect(sent.single['min'], 60);
+    final d = FitData.parse(store([sent.single]));
+    expect(d.burned(today), 255); // (4.0 - 1) × 85 kg × 1 h
   });
 }

@@ -104,6 +104,8 @@ class LinkService : Service() {
     }
 
     /** Fitness log: hand the outbox to the PC and get its news (FitStore). No-op while offline: the next connect does it. */
+    fun isConnected() = connection != null
+
     fun syncFit() {
         if (connection != null) send(FitStore.get(this).request())
     }

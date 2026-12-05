@@ -1,7 +1,6 @@
 import 'package:flutter/material.dart';
 
 import '../fit.dart';
-import '../link.dart';
 import '../main.dart' show toast;
 import '../theme.dart';
 import '../widgets/page.dart';
@@ -9,11 +8,11 @@ import '../widgets/page.dart';
 const _weekday = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
 String _label(DateTime d) => '${_weekday[d.weekday - 1]} ${d.day}/${d.month}';
 
-/// plan.json changes go to the PC (the plan's home), which syncs them back to every phone.
+/// Saves a plan change: it shows right away and reaches the PC now or on the next connect.
 Future<bool> savePlan(Map<String, Object?> patch) async {
-  final ok = await Link.send({'t': 'fitplan', 'plan': patch});
-  toast(ok ? 'Plan saved.' : "Your PC isn't connected, so the plan wasn't saved.");
-  return ok;
+  final now = await Fit.savePlan(patch);
+  toast(now ? 'Plan saved.' : 'Plan saved. It syncs to your PC when it connects.');
+  return true;
 }
 
 /// Ask coach: pick the days to look at (several at once, e.g. yesterday's cheat day) and what to ask.

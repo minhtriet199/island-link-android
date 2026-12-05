@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math';
 
 import 'package:flutter/material.dart';
 
@@ -7,6 +8,7 @@ import '../link.dart';
 import '../main.dart' show toast;
 import '../theme.dart';
 import '../widgets/page.dart';
+import 'activity.dart';
 import 'fit_plan.dart';
 import 'gym.dart';
 
@@ -127,6 +129,18 @@ class _FitnessScreenState extends State<FitnessScreen> {
                     onWaterBack: () => _do(Fit.waterBack(d, _iso)),
                     onWeight: () => _askNumber('Weight', 'kg, after the toilet, before eating', 'weight'),
                     onSteps: () => _askNumber('Steps', 'from your phone or watch', 'steps'),
+                    onMove: () async {
+                      final logged = await showModalBottomSheet<bool>(
+                        context: context,
+                        backgroundColor: Cozy.paper,
+                        isScrollControlled: true,
+                        shape: const RoundedRectangleBorder(
+                          borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
+                        ),
+                        builder: (_) => ActivitySheet(d: d, day: _iso),
+                      );
+                      if (logged == true) await _load();
+                    },
                     onGym: () async {
                       await Navigator.of(context).push(
                         MaterialPageRoute(
@@ -141,7 +155,7 @@ class _FitnessScreenState extends State<FitnessScreen> {
                   const SizedBox(height: 16),
                   _HabitsCard(h: d.habits(DateTime.now()), goalKg: d.plan['goalKg'] as num),
                   const SizedBox(height: 12),
-                  _WaterReminder(remind: (d.plan['remind'] as Map<String, dynamic>?) ?? const {}),
+                  _WaterReminder(remind: (d.plan['remind'] as Map<String, dynamic>?) ?? const {}, onSaved: _load),
                   if (d.pending > 0) ...[
                     const SizedBox(height: 10),
                     Hint('${d.pending} waiting for your PC: they sync when it connects.'),
@@ -246,6 +260,7 @@ class _FitnessScreenState extends State<FitnessScreen> {
     String text(Object? v) => v is num && v == v.roundToDouble() ? '${v.round()}' : '${v ?? ''}';
     final fields = switch (kind) {
       'food' => {'name': 'Food', 'kcal': 'kcal', 'prot': 'protein g'},
+      'move' => {'name': 'Activity', 'min': 'minutes', 'burn': 'kcal burned (blank = estimate)'},
       _ => {
         'val': {'weight': 'kg', 'water': 'ml', 'steps': 'steps', 'waist': 'cm'}[kind] ?? 'value',
       },
@@ -305,9 +320,13 @@ class _FitnessScreenState extends State<FitnessScreen> {
         for (final MapEntry(:key, value: c) in ctl.entries) {
           final v = c.text.trim();
           if (key == 'name' || key == 'note') {
-            if (v.isNotEmpty) changes[key] = key == 'name' ? v.toLowerCase().replaceAll(RegExp(r'[\s,]+'), '-') : v;
+            if (v.isNotEmpty) {
+              changes[key] = key == 'name' && kind == 'food' ? v.toLowerCase().replaceAll(RegExp(r'[\s,]+'), '-') : v;
+            }
           } else if (num.tryParse(v.replaceAll(',', '.')) case final n?) {
             changes[key] = n;
+          } else if (key == 'burn') {
+            changes[key] = null; // blank: back to the estimate
           }
         }
         await _do(Fit.update(e, changes));
@@ -440,7 +459,9 @@ class _Summary extends StatelessWidget {
     final p = d.planFor(day);
     final t = d.totals(day);
     final kcal = p['kcal'] as num, prot = p['protein'] as num;
-    final left = kcal - t.kcal;
+    final range = leftRange(kcal, t.kcal);
+    final over = range.$2 < 0;
+    final burned = d.burned(day);
     final kg = d.avgKg(DateTime.now());
     final note = p['note'] as String? ?? '';
     return Column(
@@ -453,17 +474,18 @@ class _Summary extends StatelessWidget {
                 crossAxisAlignment: CrossAxisAlignment.end,
                 children: [
                   Text(
-                    '${left.abs().round()}',
+                    // a range: food kcal are estimates (leftRange: ±10 %, rounded to 50)
+                    over ? '${-range.$2}–${-range.$1}' : '${max(range.$1, 0)}–${range.$2}',
                     style: const TextStyle(
                       fontFamily: 'Fredoka',
                       fontWeight: FontWeight.w700,
-                      fontSize: 46,
+                      fontSize: 38,
                       height: 1,
                       color: Cozy.ink,
                     ),
                   ),
                   const SizedBox(width: 6),
-                  Text(left < 0 ? 'kcal over' : 'kcal left', style: Theme.of(context).textTheme.titleMedium),
+                  Text(over ? 'kcal over' : 'kcal left', style: Theme.of(context).textTheme.titleMedium),
                   const Spacer(),
                   if (kg != null)
                     Transform.rotate(
@@ -476,6 +498,14 @@ class _Summary extends StatelessWidget {
                     ),
                 ],
               ),
+              if (burned > 0)
+                Padding(
+                  padding: const EdgeInsets.only(top: 8),
+                  child: Text(
+                    '🔥 ~$burned kcal burned by moving (bonus: your target already counts normal activity)',
+                    style: Theme.of(context).textTheme.bodySmall,
+                  ),
+                ),
               const SizedBox(height: 14),
               _Meter(label: 'Calories', value: t.kcal, goal: kcal, color: Cozy.sun),
               _Meter(label: 'Protein', value: t.prot, goal: prot, unit: ' g', color: Cozy.leaf, overIsGood: true),
@@ -675,10 +705,11 @@ class _DayLog extends StatelessWidget {
   final String day;
   final void Function(Entry) onRemove, onEdit;
 
-  static String _line(Entry e) => switch (e['k']) {
+  String _line(Entry e) => switch (e['k']) {
     'food' when e['est'] == true => '${e['name']}  ·  ? kcal (coach)',
     'food' => '${e['name']}  ·  ${(e['kcal'] as num).round()} kcal  ·  ${(e['prot'] as num).round()} g',
-    'gym' => '🏋  ${gymText(e)}',
+    'gym' => '🏋  ${gymText(e)}  ·  🔥 ~${burnOf(e, d.kgOn(day))} kcal',
+    'move' => '🚶  ${moveText(e)}  ·  🔥 ~${burnOf(e, d.kgOn(day))} kcal',
     'weight' => '⚖  ${e['val']} kg',
     'water' => '💧  ${(e['val'] as num).round()} ml',
     'steps' => '👟  ${(e['val'] as num).round()} steps',
@@ -725,8 +756,9 @@ class _QuickLogs extends StatelessWidget {
     required this.onWeight,
     required this.onSteps,
     required this.onGym,
+    required this.onMove,
   });
-  final VoidCallback onWater, onWaterBack, onWeight, onSteps, onGym;
+  final VoidCallback onWater, onWaterBack, onWeight, onSteps, onGym, onMove;
 
   @override
   Widget build(BuildContext context) {
@@ -749,9 +781,11 @@ class _QuickLogs extends StatelessWidget {
           children: [
             b('Gym', Icons.fitness_center_rounded, Cozy.leafLight, Cozy.leaf, onGym),
             const SizedBox(width: 10),
-            b('Steps', Icons.directions_walk_rounded, Cozy.coral, const Color(0xFFD27A5C), onSteps),
+            b('Activity', Icons.directions_run_rounded, Cozy.coral, const Color(0xFFD27A5C), onMove),
           ],
         ),
+        const SizedBox(height: 10),
+        Row(children: [b('Steps', Icons.directions_walk_rounded, Cozy.sky, const Color(0xFF5FB3AB), onSteps)]),
       ],
     );
   }
@@ -861,23 +895,20 @@ class _HabitsCard extends StatelessWidget {
 
 /// plan.json "remind": the phone's water reminder. Saved on the PC (the plan's home), so it needs the link.
 class _WaterReminder extends StatelessWidget {
-  const _WaterReminder({required this.remind});
+  const _WaterReminder({required this.remind, required this.onSaved});
   final Map<String, dynamic> remind;
+  final VoidCallback onSaved;
 
   @override
   Widget build(BuildContext context) {
     final every = (remind['water'] as num?) ?? 90;
     final from = remind['from'] ?? '08:00', to = remind['to'] ?? '22:00';
     Future<void> set(num minutes) async {
-      final ok = await Link.send({
-        't': 'fitplan',
-        'plan': {
-          'remind': {...remind, 'water': minutes, 'from': from, 'to': to},
-        },
+      await Fit.savePlan({
+        'remind': {...remind, 'water': minutes, 'from': from, 'to': to},
       });
-      toast(
-        ok ? (minutes > 0 ? 'Water reminder every $minutes min.' : 'Water reminder off.') : "Your PC isn't connected.",
-      );
+      toast(minutes > 0 ? 'Water reminder every $minutes min.' : 'Water reminder off.');
+      onSaved();
     }
 
     return CozyCard(
