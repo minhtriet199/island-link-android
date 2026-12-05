@@ -95,9 +95,7 @@ class _GymScreenState extends State<GymScreen> {
             ? {'name': name}
             : {
                 'name': name,
-                'sets': [
-                  {'kg': null, 'reps': null},
-                ],
+                'sets': [_blankSet()],
               },
       ),
     );
@@ -204,6 +202,10 @@ class _GymScreenState extends State<GymScreen> {
     );
   }
 }
+
+/// An empty set row. Typed on purpose: a bare {'kg': null} literal becomes a map of String to Null, which then refuses
+/// the numbers you type and the next "+ Set" (that bug lost sets in 0.4.14).
+Map<String, dynamic> _blankSet() => <String, dynamic>{'kg': null, 'reps': null};
 
 class _TimeButton extends StatelessWidget {
   const _TimeButton({required this.label, required this.time, required this.onTap});
@@ -328,7 +330,7 @@ class _ItemCard extends StatelessWidget {
               children: [
                 TextButton.icon(
                   onPressed: () {
-                    sets.add(sets.isEmpty ? {'kg': null, 'reps': null} : Map<String, dynamic>.from(sets.last as Map));
+                    sets.add(sets.isEmpty ? _blankSet() : Map<String, dynamic>.from(sets.last as Map));
                     onChanged();
                   },
                   icon: const Icon(Icons.add_rounded),

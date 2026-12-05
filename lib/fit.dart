@@ -336,7 +336,7 @@ ${d.on(today, 'food').map((e) => '- ${e['time']} ${e['name']} ${e['est'] == true
 Saved foods: ${d.presetsByUse.take(20).map((e) => e['name']).join(', ')}
 
 Last 7 days:
-${[for (var i = 6; i >= 0; i--) line(isoDay(now.subtract(Duration(days: i))))].join('\n')}
+${[for (var i = 6; i >= 0; i--) isoDay(now.subtract(Duration(days: i)))].where((iso) => iso.compareTo('${p['startDay'] ?? ''}') >= 0).map(line).join('\n')}
 Habits: streak ${h.streak}, on kcal ${h.onKcal}/${h.logged}, protein ${h.onProt}/${h.logged}, sugary ${h.sugar}, snacks ${h.snack}, late ${h.late}, gym ${h.gym}x$change.
 Best sets: ${(d.bestLifts.entries.toList()..sort((a, b) => b.value.e1rm.compareTo(a.value.e1rm))).take(5).map((b) => '${b.key} ${_num(b.value.kg)}×${b.value.reps} (e1RM ${b.value.e1rm.round()} kg)').join(', ')}
 
