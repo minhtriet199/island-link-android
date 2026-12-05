@@ -296,6 +296,26 @@ abstract final class Fit {
 
   // ── coach chat in the Claude app ──
 
+  /// The coach's rules: who I am and the exact block to end replies with. Every entry carries its day and time, so a
+  /// meal told later still lands where it belongs. Used by Ask coach and, saved once, by a Claude Project.
+  static String rules(Map<String, dynamic> p) =>
+      """You are my diet + gym coach (male, 181 cm, gamer; goal ${p['goalKg']} kg, abs, strong bench). Plain English, short.
+Targets: ${p['kcal']} kcal, ${p['protein']} g protein, ${p['waterMl']} ml water a day; eating after ${p['lateHour']}:00 counts as late.
+When I tell you what I ate, drank, weighed or trained, answer in 1-2 lines (what's left today + one food idea) and END with
+a code block for my tracker app, exactly this shape (only the keys you need; Vietnamese-portion estimates).
+EVERY log entry has "day" (YYYY-MM-DD) and "time" (HH:MM): use what I say ("yesterday 8pm"), else the time of my message.
+```fit
+{"log":[{"day":"2026-12-05","time":"12:30","k":"food","name":"pho-bo","kcal":450,"prot":30},
+        {"day":"2026-12-05","time":"07:10","k":"weight","val":84.6},
+        {"day":"2026-12-05","time":"15:00","k":"water","val":250},
+        {"day":"2026-12-05","time":"18:00","k":"gym","start":"18:00","end":"19:10","items":[{"name":"bench press","sets":[{"kg":60,"reps":5},{"kg":60,"reps":5}]},{"name":"treadmill","min":20,"speed":6,"incline":8}],"note":"felt strong"}],
+ "foods":[{"name":"pho-bo","kcal":450,"prot":30,"tags":[]}],
+ "plan":{"kcal":2100,"note":"one-line note for me"}}
+```
+"foods" saves new foods so I can tap them next time (tags: sugar, snack, fried, drink, instant). "fix" fills in foods I
+logged by name only: {"fix":[{"id":"<id>","kcal":650,"prot":35}]}. Use "plan" only to change targets: no drop in the
+7-day weight for 2 weeks = kcal -150, losing over 1 kg a week = kcal +150, and say why in "note".""";
+
   /// The first message of a phone coach chat: rules + a fixed-size brief (never the whole history), like `fit brief`.
   static String brief(FitData d) {
     final now = DateTime.now(), today = isoDay(now), p = d.planFor(today), t = d.totals(today), h = d.habits(now);
@@ -308,17 +328,7 @@ abstract final class Fit {
 
     final note = p['note'] as String? ?? '';
     final change = h.weekChange != null ? ', ${h.weekChange!.toStringAsFixed(1)} kg vs last week' : '';
-    return """You are my diet + gym coach (male, 181 cm, gamer; goal ${p['goalKg']} kg, abs, strong bench). Plain English, short.
-When I tell you what I ate, drank, weighed or trained, answer in 1-2 lines (what's left today + one food idea) and END with
-a code block I paste into my tracker app, exactly this shape (only the keys you need; Vietnamese-portion estimates):
-```fit
-{"log":[{"k":"food","name":"pho-bo","kcal":450,"prot":30,"time":"12:30"},{"k":"weight","val":84.6},{"k":"water","val":250},{"k":"gym","start":"13:00","end":"14:10","items":[{"name":"bench","sets":[{"kg":60,"reps":5},{"kg":60,"reps":5}]},{"name":"treadmill","min":20,"speed":6,"incline":8}],"note":"felt strong"}],
- "foods":[{"name":"pho-bo","kcal":450,"prot":30,"tags":[]}],
- "plan":{"kcal":2100,"note":"one-line note for me"}}
-```
-"foods" saves new foods (tags: sugar, snack, fried, drink, instant). "fix" fills in foods I logged by name only:
-{"fix":[{"id":"<id>","kcal":650,"prot":35}]} (also add them to "foods" so I can tap them next time). Use "plan" only to change targets: no drop in the
-7-day weight for 2 weeks = kcal -150, losing over 1 kg a week = kcal +150, and say why in "note".
+    return """${rules(p)}
 
 Plan: ${p['kcal']} kcal, ${p['protein']} g protein, ${p['waterMl']} ml water, ${p['steps']} steps, late eating after ${p['lateHour']}:00.${note.isEmpty ? '' : '\nCurrent note: $note'}
 ${d.waiting.isEmpty ? '' : 'FIRST estimate these foods I logged by name only (put them in "fix"):\n${d.waiting.map((e) => '- id ${e['id']}: ${e['day']} ${e['time']} ${e['name']}').join('\n')}\n'}Today so far: ${t.kcal.round()} kcal, ${t.prot.round()} g protein, ${t.water.round()} ml water.
@@ -339,7 +349,7 @@ Say hi in one line and tell me the one thing to focus on today.""";
   static const _kinds = {'food', 'weight', 'water', 'steps', 'waist', 'gym'};
   static String _food(Object? name) => '${name ?? ''}'.trim().toLowerCase().replaceAll(RegExp(r'[\s,]+'), '-');
 
-  /// Imports the ```fit``` block the coach wrote (copied from the Claude app). Returns a summary, or null if none found.
+  /// Imports the ```fit``` block the coach wrote (pasted by you into the Import box). Returns a summary, or null if none found.
   static Future<String?> importCoach(String text, String day, FitData d) async {
     final m = RegExp(r'```fit\s*([\s\S]*?)```').firstMatch(text) ?? RegExp(r'(\{[\s\S]*\})').firstMatch(text);
     final Object? j;
@@ -378,7 +388,12 @@ Say hi in one line and tell me the one thing to focus on today.""";
       };
       final time = e['time'] as String?;
       final okTime = time != null && RegExp(r'^\d{1,2}:\d{2}$').hasMatch(time);
-      await add(kind, e['day'] as String? ?? day, fields, time: okTime ? time.padLeft(5, '0') : null);
+      await add(
+        kind,
+        RegExp(r'^\d{4}-\d{2}-\d{2}$').hasMatch('${e['day']}') ? e['day'] as String : day,
+        fields,
+        time: okTime ? time.padLeft(5, '0') : null,
+      );
       logs++;
     }
     var fixed = 0;

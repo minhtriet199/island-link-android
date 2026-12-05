@@ -95,4 +95,23 @@ void main() {
     expect(d.lastTime('bench', 'g2')?['day'], '2026-12-01');
     expect(d.bestLifts['bench']!.kg, 65); // e1RM 65×3 = 71.5 beats 62.5×4 = 70.8
   });
+
+  test('import keeps each entry own day and time; a bad day falls back to the open one', () async {
+    final sent = <Map<String, dynamic>>[];
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger.setMockMethodCallHandler(
+      const MethodChannel('island_link/link'),
+      (call) async {
+        if (call.method == 'fitAdd') sent.add(jsonDecode(call.arguments as String) as Map<String, dynamic>);
+        return false;
+      },
+    );
+    await Fit.importCoach('''```fit
+{"log":[{"day":"2026-12-04","time":"20:15","k":"food","name":"bun bo","kcal":550,"prot":28},
+        {"day":"yesterday","time":"7:05","k":"weight","val":84.8}]}
+```''', today, FitData.parse(store([])));
+    expect(sent[0]['day'], '2026-12-04');
+    expect(sent[0]['time'], '20:15');
+    expect(sent[1]['day'], today);
+    expect(sent[1]['time'], '07:05');
+  });
 }

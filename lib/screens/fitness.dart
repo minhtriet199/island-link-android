@@ -1,7 +1,6 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 
 import '../fit.dart';
 import '../link.dart';
@@ -70,7 +69,7 @@ class _FitnessScreenState extends State<FitnessScreen> {
               child: ListView(
                 padding: EdgeInsets.zero,
                 children: [
-                  _DayPicker(day: _day, today: _today, onShift: _shiftDay),
+                  _DayPicker(day: _day, today: _today, onShift: _shiftDay, onPick: (d) => setState(() => _day = d)),
                   const SizedBox(height: 12),
                   _Summary(d: d, day: _iso),
                   const SizedBox(height: 14),
@@ -89,12 +88,12 @@ class _FitnessScreenState extends State<FitnessScreen> {
                       const SizedBox(width: 10),
                       Expanded(
                         child: BubbleButton(
-                          label: 'Paste reply',
-                          icon: Icons.content_paste_rounded,
+                          label: 'Import',
+                          icon: Icons.download_rounded,
                           color: Cozy.leafLight,
                           ledge: Cozy.leaf,
                           height: 52,
-                          onPressed: _pasteCoach,
+                          onPressed: _importCoach,
                         ),
                       ),
                     ],
@@ -158,13 +157,32 @@ class _FitnessScreenState extends State<FitnessScreen> {
     if (v != null && v > 0) await _do(Fit.add(kind, _iso, {'val': v}));
   }
 
-  /// Imports the ```fit``` block from the coach's reply (copied in the Claude app).
-  Future<void> _pasteCoach() async {
-    final text = (await Clipboard.getData(Clipboard.kTextPlain))?.text ?? '';
+  /// Import from Claude: you paste (or type) the coach's reply into a box; nothing reads the clipboard by itself.
+  Future<void> _importCoach() async {
+    final box = TextEditingController();
+    final text = await showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: Cozy.card,
+        title: Text('Import from Claude', style: Theme.of(ctx).textTheme.titleLarge),
+        content: TextField(
+          controller: box,
+          autofocus: true,
+          minLines: 4,
+          maxLines: 10,
+          decoration: const InputDecoration(hintText: "Paste Claude's reply here (the ```fit block is enough)"),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
+          FilledButton(onPressed: () => Navigator.pop(ctx, box.text), child: const Text('Import')),
+        ],
+      ),
+    );
+    if (text == null || text.trim().isEmpty) return;
     final done = await Fit.importCoach(text, _iso, _data!);
     toast(switch (done) {
-      null => 'No coach block on the clipboard: copy the reply in Claude first.',
-      '' => 'The coach block was empty.',
+      null => "No fit block in that text: copy Claude's whole reply.",
+      '' => 'The block was empty.',
       _ => done,
     });
     await _load();
@@ -330,10 +348,29 @@ class _FitnessScreenState extends State<FitnessScreen> {
 }
 
 class _DayPicker extends StatelessWidget {
-  const _DayPicker({required this.day, required this.today, required this.onShift});
+  const _DayPicker({required this.day, required this.today, required this.onShift, required this.onPick});
   final DateTime day;
   final bool today;
   final void Function(int) onShift;
+  final void Function(DateTime) onPick;
+
+  /// Tap the date: a calendar to jump to any day up to today.
+  Future<void> _calendar(BuildContext context) async {
+    final now = DateTime.now();
+    final picked = await showDatePicker(
+      context: context,
+      initialDate: day,
+      firstDate: DateTime(now.year - 2),
+      lastDate: now,
+      builder: (ctx, child) => Theme(
+        data: Theme.of(ctx).copyWith(
+          colorScheme: ColorScheme.fromSeed(seedColor: Cozy.leaf, surface: Cozy.paper),
+        ),
+        child: child!,
+      ),
+    );
+    if (picked != null) onPick(picked);
+  }
 
   static const _names = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
 
@@ -345,10 +382,13 @@ class _DayPicker extends StatelessWidget {
         icon: const Icon(Icons.chevron_left_rounded, color: Cozy.ink),
       ),
       Expanded(
-        child: Text(
-          today ? 'Today' : '${_names[day.weekday - 1]} ${day.day}/${day.month}',
-          textAlign: TextAlign.center,
-          style: Theme.of(context).textTheme.titleLarge,
+        child: TextButton.icon(
+          onPressed: () => _calendar(context),
+          icon: const Icon(Icons.calendar_month_rounded, color: Cozy.leaf),
+          label: Text(
+            today ? 'Today' : '${_names[day.weekday - 1]} ${day.day}/${day.month}',
+            style: Theme.of(context).textTheme.titleLarge,
+          ),
         ),
       ),
       IconButton(
