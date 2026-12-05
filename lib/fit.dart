@@ -9,6 +9,8 @@ import 'dart:math';
 
 import 'package:flutter/services.dart';
 
+import 'link.dart';
+
 typedef Entry = Map<String, dynamic>;
 
 String isoDay(DateTime d) => '${d.year}-${_pad2(d.month)}-${_pad2(d.day)}';
@@ -110,6 +112,15 @@ class FitData {
     });
   }
 
+  /// Foods logged by name only (last 7 days): the coach fills their kcal in.
+  List<Entry> get waiting {
+    final since = isoDay(DateTime.now().subtract(const Duration(days: 6)));
+    return entries.values
+        .where((e) => e['k'] == 'food' && e['est'] == true && (e['day'] as String).compareTo(since) >= 0)
+        .toList()
+      ..sort((a, b) => '${a['day']}${a['time']}'.compareTo('${b['day']}${b['time']}'));
+  }
+
   /// day → kg, the last weigh-in of each day.
   Map<String, double> get weights {
     final w = entries.values.where((e) => e['k'] == 'weight').toList()
@@ -168,14 +179,18 @@ abstract final class Fit {
       'ph${DateTime.now().millisecondsSinceEpoch.toRadixString(16)}${_rnd.nextInt(1 << 16).toRadixString(16)}';
 
   /// A new entry on [day] (today = the time now; a past day = noon, so it never counts as late eating).
-  static Future<void> add(String kind, String day, Map<String, Object?> fields) {
+  static Future<void> add(String kind, String day, Map<String, Object?> fields, {String? time}) {
     final now = DateTime.now();
-    final time = day == isoDay(now) ? '${_pad2(now.hour)}:${_pad2(now.minute)}' : '12:00';
+    time ??= day == isoDay(now) ? '${_pad2(now.hour)}:${_pad2(now.minute)}' : '12:00';
     return _put({'id': _id(), 'mod': now.millisecondsSinceEpoch, 'day': day, 'time': time, 'k': kind, ...fields});
   }
 
   static Future<void> eat(Entry preset, String day) =>
       add('food', day, {'name': preset['name'], 'kcal': preset['kcal'], 'prot': preset['prot']});
+
+  /// A food by name only: 0 kcal until the coach fills it in ("est").
+  static Future<void> logName(String name, String day) =>
+      add('food', day, {'name': _food(name), 'kcal': 0, 'prot': 0, 'est': true});
 
   /// Saves (or fixes) a food, then logs it.
   static Future<void> newFood(String name, num kcal, num prot, String day, {List<String> tags = const []}) async {
@@ -193,5 +208,115 @@ abstract final class Fit {
     await eat(preset, day);
   }
 
-  static Future<void> remove(Entry e) => _put({...e, 'mod': DateTime.now().millisecondsSinceEpoch, 'del': true});
+  /// An edit is the same id again with a newer mod: it wins on both devices.
+  static Future<void> update(Entry e, Map<String, Object?> changes) =>
+      _put({...e, ...changes, 'mod': DateTime.now().millisecondsSinceEpoch});
+
+  static Future<void> remove(Entry e) => update(e, {'del': true});
+
+  /// Water −: takes back the day's last water entry.
+  static Future<void> waterBack(FitData d, String day) async {
+    final w = d.on(day, 'water')..sort((a, b) => _n(a['mod']).compareTo(_n(b['mod'])));
+    if (w.isNotEmpty) await remove(w.last);
+  }
+
+  // ── coach chat in the Claude app ──
+
+  /// The first message of a phone coach chat: rules + a fixed-size brief (never the whole history), like `fit brief`.
+  static String brief(FitData d) {
+    final now = DateTime.now(), today = isoDay(now), p = d.planFor(today), t = d.totals(today), h = d.habits(now);
+    String line(String iso) {
+      final x = d.totals(iso);
+      final kg = d.weights[iso];
+      return '$iso: ${x.kcal.round()} kcal, ${x.prot.round()} g protein, ${x.water.round()} ml'
+          '${kg != null ? ', $kg kg' : ''}${d.on(iso, 'gym').isNotEmpty ? ', gym' : ''}';
+    }
+
+    final note = p['note'] as String? ?? '';
+    final change = h.weekChange != null ? ', ${h.weekChange!.toStringAsFixed(1)} kg vs last week' : '';
+    return """You are my diet + gym coach (male, 181 cm, gamer; goal ${p['goalKg']} kg, abs, strong bench). Plain English, short.
+When I tell you what I ate, drank, weighed or trained, answer in 1-2 lines (what's left today + one food idea) and END with
+a code block I paste into my tracker app, exactly this shape (only the keys you need; Vietnamese-portion estimates):
+```fit
+{"log":[{"k":"food","name":"pho-bo","kcal":450,"prot":30,"time":"12:30"},{"k":"weight","val":84.6},{"k":"water","val":250},{"k":"gym","note":"bench 60x5x4"}],
+ "foods":[{"name":"pho-bo","kcal":450,"prot":30,"tags":[]}],
+ "plan":{"kcal":2100,"note":"one-line note for me"}}
+```
+"foods" saves new foods (tags: sugar, snack, fried, drink, instant). "fix" fills in foods I logged by name only:
+{"fix":[{"id":"<id>","kcal":650,"prot":35}]} (also add them to "foods" so I can tap them next time). Use "plan" only to change targets: no drop in the
+7-day weight for 2 weeks = kcal -150, losing over 1 kg a week = kcal +150, and say why in "note".
+
+Plan: ${p['kcal']} kcal, ${p['protein']} g protein, ${p['waterMl']} ml water, ${p['steps']} steps, late eating after ${p['lateHour']}:00.${note.isEmpty ? '' : '\nCurrent note: $note'}
+${d.waiting.isEmpty ? '' : 'FIRST estimate these foods I logged by name only (put them in "fix"):\n${d.waiting.map((e) => '- id ${e['id']}: ${e['day']} ${e['time']} ${e['name']}').join('\n')}\n'}Today so far: ${t.kcal.round()} kcal, ${t.prot.round()} g protein, ${t.water.round()} ml water.
+${d.on(today, 'food').map((e) => '- ${e['time']} ${e['name']} ${e['est'] == true ? '? kcal' : '${_n(e['kcal']).round()} kcal ${_n(e['prot']).round()} g'}').join('\n')}
+Saved foods: ${d.presetsByUse.take(20).map((e) => e['name']).join(', ')}
+
+Last 7 days:
+${[for (var i = 6; i >= 0; i--) line(isoDay(now.subtract(Duration(days: i))))].join('\n')}
+Habits: streak ${h.streak}, on kcal ${h.onKcal}/${h.logged}, protein ${h.onProt}/${h.logged}, sugary ${h.sugar}, snacks ${h.snack}, late ${h.late}, gym ${h.gym}x$change.
+
+Say hi in one line and tell me the one thing to focus on today.""";
+  }
+
+  /// Opens a new chat in the Claude app with [text] (falls back to Android's share sheet).
+  static Future<void> askClaude(String text) => _methods.invokeMethod('askClaude', text);
+
+  static const _kinds = {'food', 'weight', 'water', 'steps', 'waist', 'gym'};
+  static String _food(Object? name) => '${name ?? ''}'.trim().toLowerCase().replaceAll(RegExp(r'[\s,]+'), '-');
+
+  /// Imports the ```fit``` block the coach wrote (copied from the Claude app). Returns a summary, or null if none found.
+  static Future<String?> importCoach(String text, String day, FitData d) async {
+    final m = RegExp(r'```fit\s*([\s\S]*?)```').firstMatch(text) ?? RegExp(r'(\{[\s\S]*\})').firstMatch(text);
+    final Object? j;
+    try {
+      j = m == null ? null : jsonDecode(m.group(1)!);
+    } on FormatException {
+      return null;
+    }
+    if (j is! Map<String, dynamic>) return null;
+    var foods = 0, logs = 0;
+    for (final f in (j['foods'] as List? ?? const []).whereType<Map<String, dynamic>>()) {
+      final name = _food(f['name']);
+      if (name.isEmpty) continue;
+      await _put({
+        'id': 'p:$name',
+        'mod': DateTime.now().millisecondsSinceEpoch,
+        'k': 'preset',
+        'name': name,
+        'kcal': _n(f['kcal']),
+        'prot': _n(f['prot']),
+        'tags': (f['tags'] as List? ?? const []).whereType<String>().toList(),
+      });
+      foods++;
+    }
+    for (final e in (j['log'] as List? ?? const []).whereType<Map<String, dynamic>>()) {
+      final kind = e['k'] as String? ?? '';
+      if (!_kinds.contains(kind)) continue;
+      final fields = {
+        if (kind == 'food') ...{'name': _food(e['name']), 'kcal': _n(e['kcal']), 'prot': _n(e['prot'])},
+        if (e['val'] != null) 'val': _n(e['val']),
+        if (e['note'] != null) 'note': '${e['note']}',
+      };
+      final time = e['time'] as String?;
+      final okTime = time != null && RegExp(r'^\d{1,2}:\d{2}$').hasMatch(time);
+      await add(kind, e['day'] as String? ?? day, fields, time: okTime ? time.padLeft(5, '0') : null);
+      logs++;
+    }
+    var fixed = 0;
+    for (final f in (j['fix'] as List? ?? const []).whereType<Map<String, dynamic>>()) {
+      final e = d.entries[f['id']];
+      if (e == null || f['kcal'] == null) continue;
+      await update(e, {'kcal': _n(f['kcal']), 'prot': _n(f['prot']), 'est': false});
+      fixed++;
+    }
+    final plan = j['plan'];
+    final hasPlan = plan is Map<String, dynamic> && plan.isNotEmpty;
+    final planSent = hasPlan && await Link.send({'t': 'fitplan', 'plan': plan});
+    return [
+      if (logs > 0) '$logs logged',
+      if (fixed > 0) '$fixed filled in',
+      if (foods > 0) '$foods food${foods == 1 ? '' : 's'} saved',
+      if (hasPlan) planSent ? 'plan updated' : 'plan needs your PC connected',
+    ].join(' · ');
+  }
 }

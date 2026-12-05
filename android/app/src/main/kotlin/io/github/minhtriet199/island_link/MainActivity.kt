@@ -76,6 +76,10 @@ class MainActivity : FlutterActivity() {
                     startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
                     result.success(null)
                 }
+                "askClaude" -> {
+                    askClaude(call.arguments as String)
+                    result.success(null)
+                }
                 "openHotspot" -> {
                     Hotspot.open(this)
                     result.success(null)
@@ -151,6 +155,13 @@ class MainActivity : FlutterActivity() {
     }
 
     /** Fingerprint (or the screen lock) before anything sensitive. Fails closed where it can't ask. */
+    /** Fitness coach: a new chat in the Claude app with the brief as its text; any other app if Claude isn't installed. */
+    private fun askClaude(text: String) {
+        val send = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, text)
+        val claude = Intent(send).setPackage("com.anthropic.claude")
+        startActivity(if (claude.resolveActivity(packageManager) != null) claude else Intent.createChooser(send, "Ask your coach"))
+    }
+
     private fun authenticate(reason: String, done: (Boolean) -> Unit) {
         if (Build.VERSION.SDK_INT < 28) return done(false)
         val builder = BiometricPrompt.Builder(this).setTitle(reason)

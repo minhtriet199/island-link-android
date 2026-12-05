@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:island_link/fit.dart';
 
@@ -46,5 +47,35 @@ void main() {
     expect(h.streak, 1);
     expect(h.avgKg, 84.2);
     expect(d.presetsByUse.first['name'], 'sting');
+  });
+
+  test('coach reply: logs, saves foods, fills name-only foods, ignores junk', () async {
+    TestWidgetsFlutterBinding.ensureInitialized();
+    final sent = <Map<String, dynamic>>[];
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger.setMockMethodCallHandler(
+      const MethodChannel('island_link/link'),
+      (call) async {
+        if (call.method == 'fitAdd') sent.add(jsonDecode(call.arguments as String) as Map<String, dynamic>);
+        return call.method == 'send' ? false : null;
+      },
+    );
+    final d = FitData.parse(store([
+      {'id': 'w1', 'mod': 1, 'day': today, 'time': '12:00', 'k': 'food', 'name': 'com-tam', 'kcal': 0, 'prot': 0, 'est': true},
+    ]));
+    expect(d.waiting.length, 1);
+    expect(Fit.brief(d), contains('id w1'));
+    const reply = """Nice lunch!
+```fit
+{"log":[{"k":"food","name":"Pho Bo","kcal":450,"prot":30,"time":"9:05"},{"k":"bogus"}],
+ "foods":[{"name":"com tam","kcal":650,"prot":35,"tags":["fried"]}],
+ "fix":[{"id":"w1","kcal":650,"prot":35}],
+ "plan":{"kcal":2100}}
+```""";
+    final done = await Fit.importCoach(reply, today, d);
+    expect(done, '1 logged · 1 filled in · 1 food saved · plan needs your PC connected');
+    expect(sent.firstWhere((e) => e['k'] == 'food' && e['name'] == 'pho-bo')['time'], '09:05');
+    expect(sent.firstWhere((e) => e['id'] == 'w1')['est'], false);
+    expect(sent.firstWhere((e) => e['k'] == 'preset')['tags'], ['fried']);
+    expect(await Fit.importCoach('no block here', today, d), isNull);
   });
 }

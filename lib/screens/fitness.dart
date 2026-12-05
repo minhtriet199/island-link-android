@@ -1,9 +1,11 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../fit.dart';
 import '../link.dart';
+import '../main.dart' show toast;
 import '../theme.dart';
 import '../widgets/page.dart';
 
@@ -70,13 +72,40 @@ class _FitnessScreenState extends State<FitnessScreen> {
                   _DayPicker(day: _day, today: _today, onShift: _shiftDay),
                   const SizedBox(height: 12),
                   _Summary(d: d, day: _iso),
+                  const SizedBox(height: 14),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: BubbleButton(
+                          label: d.waiting.isEmpty ? 'Ask coach' : 'Ask coach (${d.waiting.length})',
+                          icon: Icons.chat_bubble_rounded,
+                          color: Cozy.sky,
+                          ledge: const Color(0xFF5FB3AB),
+                          height: 52,
+                          onPressed: () => Fit.askClaude(Fit.brief(d)),
+                        ),
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: BubbleButton(
+                          label: 'Paste reply',
+                          icon: Icons.content_paste_rounded,
+                          color: Cozy.leafLight,
+                          ledge: Cozy.leaf,
+                          height: 52,
+                          onPressed: _pasteCoach,
+                        ),
+                      ),
+                    ],
+                  ),
                   const SizedBox(height: 16),
-                  _Foods(d: d, onEat: (p) => _do(Fit.eat(p, _iso)), onNew: _newFood),
+                  _Foods(d: d, onEat: (p) => _do(Fit.eat(p, _iso)), onNew: _newFood, onSearch: _pickFood),
                   const SizedBox(height: 16),
-                  _DayLog(d: d, day: _iso, onRemove: (e) => _do(Fit.remove(e))),
+                  _DayLog(d: d, day: _iso, onRemove: (e) => _do(Fit.remove(e)), onEdit: _edit),
                   const SizedBox(height: 12),
                   _QuickLogs(
                     onWater: () => _do(Fit.add('water', _iso, {'val': 250})),
+                    onWaterBack: () => _do(Fit.waterBack(d, _iso)),
                     onWeight: () => _askNumber('Weight', 'kg, after the toilet, before eating', 'weight'),
                     onSteps: () => _askNumber('Steps', 'from your phone or watch', 'steps'),
                     onGym: _gymNote,
@@ -128,8 +157,116 @@ class _FitnessScreenState extends State<FitnessScreen> {
     if (note != null && note.isNotEmpty) await _do(Fit.add('gym', _iso, {'note': note}));
   }
 
-  Future<void> _newFood() async {
-    final name = TextEditingController(), kcal = TextEditingController(), prot = TextEditingController();
+  /// Imports the ```fit``` block from the coach's reply (copied in the Claude app).
+  Future<void> _pasteCoach() async {
+    final text = (await Clipboard.getData(Clipboard.kTextPlain))?.text ?? '';
+    final done = await Fit.importCoach(text, _iso, _data!);
+    toast(switch (done) {
+      null => 'No coach block on the clipboard: copy the reply in Claude first.',
+      '' => 'The coach block was empty.',
+      _ => done,
+    });
+    await _load();
+  }
+
+  /// "Log food": every saved food with a search box; a name that isn't saved yet becomes "New food".
+  Future<void> _pickFood() async {
+    final all = _data!.presetsByUse;
+    final picked = await showModalBottomSheet<Object>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Cozy.paper,
+      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(28))),
+      builder: (ctx) => _FoodSearch(foods: all),
+    );
+    switch (picked) {
+      case Entry p:
+        await _do(Fit.eat(p, _iso));
+      case ('name', String name):
+        await _do(Fit.logName(name, _iso));
+        toast('Logged $name: tap Ask coach and it fills in the kcal.');
+      case ('new', String name):
+        await _newFood(name);
+    }
+  }
+
+  /// Edit one entry: its time and what it holds (food: name, kcal, protein · gym: note · others: the number).
+  Future<void> _edit(Entry e) async {
+    final kind = e['k'] as String;
+    String text(Object? v) => v is num && v == v.roundToDouble() ? '${v.round()}' : '${v ?? ''}';
+    final fields = switch (kind) {
+      'food' => {'name': 'Food', 'kcal': 'kcal', 'prot': 'protein g'},
+      'gym' => {'note': 'Workout'},
+      _ => {
+        'val': {'weight': 'kg', 'water': 'ml', 'steps': 'steps', 'waist': 'cm'}[kind] ?? 'value',
+      },
+    };
+    final ctl = {for (final f in fields.keys) f: TextEditingController(text: text(e[f]))};
+    var time = e['time'] as String? ?? '12:00';
+    final result = await showDialog<String>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, set) => AlertDialog(
+          backgroundColor: Cozy.card,
+          title: Text('Edit', style: Theme.of(ctx).textTheme.titleLarge),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              ListTile(
+                contentPadding: EdgeInsets.zero,
+                leading: const Icon(Icons.schedule_rounded, color: Cozy.ink),
+                title: Text(time, style: Theme.of(ctx).textTheme.titleMedium),
+                subtitle: const Text('Tap to change the time'),
+                onTap: () async {
+                  final p = time.split(':').map(int.parse).toList();
+                  final t = await showTimePicker(
+                    context: ctx,
+                    initialTime: TimeOfDay(hour: p[0], minute: p[1]),
+                  );
+                  if (t == null) return;
+                  set(() => time = '${t.hour.toString().padLeft(2, '0')}:${t.minute.toString().padLeft(2, '0')}');
+                },
+              ),
+              for (final f in fields.entries)
+                TextField(
+                  controller: ctl[f.key],
+                  keyboardType: f.key == 'name' || f.key == 'note'
+                      ? TextInputType.text
+                      : const TextInputType.numberWithOptions(decimal: true),
+                  decoration: InputDecoration(labelText: f.value),
+                ),
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx, 'delete'),
+              child: const Text('Delete', style: TextStyle(color: Cozy.danger)),
+            ),
+            TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
+            FilledButton(onPressed: () => Navigator.pop(ctx, 'save'), child: const Text('Save')),
+          ],
+        ),
+      ),
+    );
+    switch (result) {
+      case 'delete':
+        await _do(Fit.remove(e));
+      case 'save':
+        final changes = <String, Object?>{'time': time};
+        for (final MapEntry(:key, value: c) in ctl.entries) {
+          final v = c.text.trim();
+          if (key == 'name' || key == 'note') {
+            if (v.isNotEmpty) changes[key] = key == 'name' ? v.toLowerCase().replaceAll(RegExp(r'[\s,]+'), '-') : v;
+          } else if (num.tryParse(v.replaceAll(',', '.')) case final n?) {
+            changes[key] = n;
+          }
+        }
+        await _do(Fit.update(e, changes));
+    }
+  }
+
+  Future<void> _newFood([String start = '']) async {
+    final name = TextEditingController(text: start), kcal = TextEditingController(), prot = TextEditingController();
     final tags = <String>{};
     final ok = await showDialog<bool>(
       context: context,
@@ -337,58 +474,138 @@ class _Meter extends StatelessWidget {
   }
 }
 
-/// Saved foods as chips (most used first, sugary ones marked) + New.
+/// Big "Log food" (search everything), then the usual foods: a two-row strip that scrolls sideways + a small "+".
 class _Foods extends StatelessWidget {
-  const _Foods({required this.d, required this.onEat, required this.onNew});
+  const _Foods({required this.d, required this.onEat, required this.onNew, required this.onSearch});
   final FitData d;
   final void Function(Entry) onEat;
-  final VoidCallback onNew;
+  final VoidCallback onNew, onSearch;
 
   @override
-  Widget build(BuildContext context) => Column(
-    crossAxisAlignment: CrossAxisAlignment.start,
-    children: [
-      Text('Tap to log', style: Theme.of(context).textTheme.titleMedium),
-      const SizedBox(height: 8),
-      Wrap(
-        spacing: 8,
-        runSpacing: 8,
-        children: [
-          for (final p in d.presetsByUse)
-            ActionChip(
-              backgroundColor: ((p['tags'] as List?) ?? const []).contains('sugar')
-                  ? const Color(0xFFFBE0D6)
-                  : Cozy.card,
-              side: BorderSide.none,
-              shape: const StadiumBorder(),
-              label: Text('${p['name']}  ${(p['kcal'] as num).round()}', style: Theme.of(context).textTheme.bodyMedium),
-              onPressed: () => onEat(p),
-            ),
-          ActionChip(
-            backgroundColor: Cozy.okBg,
-            side: BorderSide.none,
-            shape: const StadiumBorder(),
-            avatar: const Icon(Icons.add_rounded, color: Cozy.okInk, size: 18),
-            label: const Text(
-              'New',
-              style: TextStyle(color: Cozy.okInk, fontWeight: FontWeight.w800),
-            ),
-            onPressed: onNew,
+  Widget build(BuildContext context) {
+    final foods = d.presetsByUse;
+    Widget chips(int row) => Row(
+      children: [
+        for (var i = row; i < foods.length; i += 2)
+          Padding(
+            padding: const EdgeInsets.only(right: 8),
+            child: FoodChip(food: foods[i], onTap: () => onEat(foods[i])),
           ),
-        ],
-      ),
-    ],
+      ],
+    );
+    return Column(
+      children: [
+        BubbleButton(label: 'Log food', icon: Icons.restaurant_rounded, onPressed: onSearch),
+        const SizedBox(height: 12),
+        Row(
+          children: [
+            Expanded(
+              child: SingleChildScrollView(
+                scrollDirection: Axis.horizontal,
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [chips(0), const SizedBox(height: 8), chips(1)],
+                ),
+              ),
+            ),
+            const SizedBox(width: 8),
+            RoundButton(icon: Icons.add_rounded, tooltip: 'New food', onPressed: onNew),
+          ],
+        ),
+      ],
+    );
+  }
+}
+
+/// One saved food: name + kcal; sugary ones are peach.
+class FoodChip extends StatelessWidget {
+  const FoodChip({super.key, required this.food, required this.onTap});
+  final Entry food;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) => ActionChip(
+    backgroundColor: ((food['tags'] as List?) ?? const []).contains('sugar') ? const Color(0xFFFBE0D6) : Cozy.card,
+    side: BorderSide.none,
+    shape: const StadiumBorder(),
+    label: Text('${food['name']}  ${(food['kcal'] as num).round()}', style: Theme.of(context).textTheme.bodyMedium),
+    onPressed: onTap,
   );
 }
 
-/// The day's food, workouts and weigh-ins. Swipe one away to delete it (on both devices).
+/// The "Log food" sheet: type to filter; pops the picked food, or the typed name for a new one.
+class _FoodSearch extends StatefulWidget {
+  const _FoodSearch({required this.foods});
+  final List<Entry> foods;
+
+  @override
+  State<_FoodSearch> createState() => _FoodSearchState();
+}
+
+class _FoodSearchState extends State<_FoodSearch> {
+  String _q = '';
+
+  @override
+  Widget build(BuildContext context) {
+    final q = _q.trim().toLowerCase();
+    final hits = widget.foods.where((f) => (f['name'] as String).contains(q.replaceAll(' ', '-'))).toList();
+    return Padding(
+      padding: EdgeInsets.fromLTRB(20, 18, 20, 12 + MediaQuery.viewInsetsOf(context).bottom),
+      child: SizedBox(
+        height: MediaQuery.sizeOf(context).height * 0.6,
+        child: Column(
+          children: [
+            TextField(
+              autofocus: true,
+              decoration: const InputDecoration(prefixIcon: Icon(Icons.search_rounded), hintText: 'What did you eat?'),
+              onChanged: (v) => setState(() => _q = v),
+              onSubmitted: (_) =>
+                  Navigator.pop(context, hits.length == 1 ? hits.first : (q.isEmpty ? null : _q.trim())),
+            ),
+            const SizedBox(height: 8),
+            Expanded(
+              child: ListView(
+                children: [
+                  if (q.isNotEmpty && !hits.any((f) => f['name'] == q.replaceAll(' ', '-'))) ...[
+                    // the usual way: just the name, the coach estimates kcal / protein later
+                    ListTile(
+                      leading: const Icon(Icons.add_circle_rounded, color: Cozy.leaf),
+                      title: Text('Log "${_q.trim()}"', style: Theme.of(context).textTheme.bodyMedium),
+                      subtitle: const Text("Don't know the kcal? The coach fills it in"),
+                      onTap: () => Navigator.pop(context, ('name', _q.trim())),
+                    ),
+                    ListTile(
+                      leading: const Icon(Icons.edit_note_rounded, color: Cozy.inkSoft),
+                      title: Text('New food with kcal…', style: Theme.of(context).textTheme.bodyMedium),
+                      onTap: () => Navigator.pop(context, ('new', _q.trim())),
+                    ),
+                  ],
+                  for (final f in hits)
+                    ListTile(
+                      title: Text('${f['name']}', style: Theme.of(context).textTheme.bodyMedium),
+                      subtitle: Text('${(f['kcal'] as num).round()} kcal · ${(f['prot'] as num).round()} g protein'),
+                      trailing: const Icon(Icons.add_rounded, color: Cozy.inkSoft),
+                      onTap: () => Navigator.pop(context, f),
+                    ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// The day's food, workouts and weigh-ins. Tap one to edit it, swipe it away to delete it (on both devices).
 class _DayLog extends StatelessWidget {
-  const _DayLog({required this.d, required this.day, required this.onRemove});
+  const _DayLog({required this.d, required this.day, required this.onRemove, required this.onEdit});
   final FitData d;
   final String day;
-  final void Function(Entry) onRemove;
+  final void Function(Entry) onRemove, onEdit;
 
   static String _line(Entry e) => switch (e['k']) {
+    'food' when e['est'] == true => '${e['name']}  ·  ? kcal (coach)',
     'food' => '${e['name']}  ·  ${(e['kcal'] as num).round()} kcal  ·  ${(e['prot'] as num).round()} g',
     'gym' => '🏋  ${e['note']}',
     'weight' => '⚖  ${e['val']} kg',
@@ -418,6 +635,8 @@ class _DayLog extends StatelessWidget {
               onDismissed: (_) => onRemove(e),
               child: ListTile(
                 dense: true,
+                onTap: () => onEdit(e),
+                trailing: const Icon(Icons.edit_rounded, size: 16, color: Cozy.inkSoft),
                 leading: Text('${e['time']}', style: Theme.of(context).textTheme.bodySmall),
                 title: Text(_line(e), style: Theme.of(context).textTheme.bodyMedium),
               ),
@@ -429,8 +648,14 @@ class _DayLog extends StatelessWidget {
 }
 
 class _QuickLogs extends StatelessWidget {
-  const _QuickLogs({required this.onWater, required this.onWeight, required this.onSteps, required this.onGym});
-  final VoidCallback onWater, onWeight, onSteps, onGym;
+  const _QuickLogs({
+    required this.onWater,
+    required this.onWaterBack,
+    required this.onWeight,
+    required this.onSteps,
+    required this.onGym,
+  });
+  final VoidCallback onWater, onWaterBack, onWeight, onSteps, onGym;
 
   @override
   Widget build(BuildContext context) {
@@ -441,6 +666,8 @@ class _QuickLogs extends StatelessWidget {
       children: [
         Row(
           children: [
+            RoundButton(icon: Icons.remove_rounded, tooltip: 'Take back the last water', onPressed: onWaterBack),
+            const SizedBox(width: 8),
             b('+250 ml', Icons.water_drop_rounded, Cozy.sky, const Color(0xFF5FB3AB), onWater),
             const SizedBox(width: 10),
             b('Weight', Icons.monitor_weight_rounded, Cozy.sun, Cozy.sunDark, onWeight),
