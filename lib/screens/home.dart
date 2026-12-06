@@ -140,6 +140,15 @@ class _StatusRow extends StatefulWidget {
 
 class _StatusRowState extends State<_StatusRow> {
   Timer? _tick;
+  bool _trying = false;
+
+  /// The background link tries at once (LinkService.tryNow); "Trying…" for a moment so the tap shows.
+  Future<void> _retry() async {
+    setState(() => _trying = true);
+    await Link.start();
+    await Future<void>.delayed(const Duration(seconds: 3));
+    if (mounted) setState(() => _trying = false);
+  }
 
   @override
   void initState() {
@@ -210,6 +219,37 @@ class _StatusRowState extends State<_StatusRow> {
             ),
           ),
         ),
+        // not connected: try right now instead of waiting out the backoff (it grows to 15 min on its own)
+        if (link.status != LinkStatus.connected && link.paired) ...[
+          const SizedBox(width: 8),
+          Material(
+            color: Cozy.coral,
+            shape: const StadiumBorder(),
+            clipBehavior: Clip.antiAlias,
+            child: InkWell(
+              onTap: _retry,
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    const Icon(Icons.refresh_rounded, size: 16, color: Color(0xFF3E2A1E)),
+                    const SizedBox(width: 4),
+                    Text(
+                      _trying ? 'Trying…' : 'Try again',
+                      style: const TextStyle(
+                        fontFamily: 'Nunito',
+                        fontWeight: FontWeight.w800,
+                        fontSize: 13,
+                        color: Color(0xFF3E2A1E),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ],
         const SizedBox(width: 12),
         Text(
           TimeOfDay.now().format(context),
