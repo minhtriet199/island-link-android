@@ -21,6 +21,7 @@ import android.os.Looper
 import org.json.JSONObject
 import java.net.DatagramPacket
 import java.net.DatagramSocket
+import java.net.InetAddress
 import java.net.SocketTimeoutException
 import java.util.concurrent.Executors
 
@@ -71,8 +72,10 @@ class LinkService : Service() {
         startInForeground(notification(statusText ?: getString(R.string.link_connecting, pairing.pcName)))
         if (worker?.isAlive != true) {
             running = true
-            worker = Thread({ loop(pairing) }, "island-link").apply { start() }
+            // the knock socket first: the first try already sends a "where" from it
+            if (knocks == null) knocks = runCatching { DatagramSocket(KNOCK_PORT) }.getOrNull()
             Thread({ listenForKnocks() }, "island-link-knock").apply { isDaemon = true; start() }
+            worker = Thread({ loop(pairing) }, "island-link").apply { start() }
         } else {
             tryNow() // the app was opened: don't make the user wait out the backoff
         }
@@ -158,17 +161,37 @@ class LinkService : Service() {
      * counts: it only starts the normal link, which checks the PC's fingerprint before anything is sent.
      */
     private fun listenForKnocks() {
-        val socket = runCatching { DatagramSocket(KNOCK_PORT) }.getOrNull() ?: return
-        knocks = socket
+        val socket = knocks ?: return
         val buf = ByteArray(64)
         while (running) {
             val packet = DatagramPacket(buf, buf.size)
             if (runCatching { socket.receive(packet) }.isFailure) return // closed in onDestroy
+            if (!String(packet.data, 0, packet.length).contains("\"knock\"")) continue // e.g. our own "where" echoed back
             val from = packet.address?.hostAddress ?: continue
             knockFrom = from
             pcOff = false
             tryNow()
         }
+    }
+
+    /**
+     * Asks "where is the PC?" with a broadcast on this network: the helper answers with a knock on
+     * [KNOCK_PORT], and the knock's sender is tried next. Finds the PC after it or this phone got a new
+     * address. Only on a fresh try (app opened, Try again, Wi-Fi joined, unlocked, link just dropped), never
+     * on a timer. Its own socket and thread: the knock socket's setters wait for its blocked receive(), which
+     * once froze every message to the PC.
+     */
+    private fun askWhere() {
+        if (knocks == null) return // nobody would hear the answer
+        Thread({
+            runCatching {
+                DatagramSocket().use { s ->
+                    s.broadcast = true
+                    val data = "{\"t\":\"where\"}\n".toByteArray()
+                    s.send(DatagramPacket(data, data.size, InetAddress.getByName("255.255.255.255"), KNOCK_PORT))
+                }
+            }
+        }, "island-link-where").apply { isDaemon = true; start() }
     }
 
     /** Connect, say hello, listen; on any drop wait a bit longer each time and retry. */
@@ -177,6 +200,7 @@ class LinkService : Service() {
         var backoffMs = 1_000L
         while (running) {
             publish(LinkStatus.CONNECTING, pairing.pcName, null)
+            if (backoffMs == 1_000L) askWhere()
             try {
                 val (host, conn) = openAny(pairing)
                 if (host != pairing.host) { // the PC moved: the next try, files and screen sharing go there
