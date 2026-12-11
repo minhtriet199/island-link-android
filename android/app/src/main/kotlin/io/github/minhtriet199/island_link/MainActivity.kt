@@ -26,6 +26,12 @@ import java.util.concurrent.Executors
 class MainActivity : FlutterActivity() {
     private val io = Executors.newSingleThreadExecutor()
     private var pickResult: MethodChannel.Result? = null
+    private var desk: DeskStream? = null // the PC desktop on Remote (DeskStream.kt)
+
+    private fun stopDesk() {
+        desk?.stop()
+        desk = null
+    }
 
     override fun configureFlutterEngine(engine: FlutterEngine) {
         super.configureFlutterEngine(engine)
@@ -34,6 +40,14 @@ class MainActivity : FlutterActivity() {
         MethodChannel(messenger, "island_link/link").setMethodCallHandler { call, result ->
             when (call.method) {
                 "status" -> result.success(currentStatus())
+                "deskStart" -> { // returns the texture the PC desktop is drawn into
+                    stopDesk()
+                    val d = DeskStream(this, engine.renderer.createSurfaceProducer(), call.arguments as? String ?: "")
+                    desk = d
+                    d.start()
+                    result.success(d.id)
+                }
+                "deskStop" -> { stopDesk(); result.success(null) }
                 "pair" -> io.execute {
                     try {
                         val pairing = Connection.pair(this, call.arguments as String)
@@ -148,6 +162,7 @@ class MainActivity : FlutterActivity() {
     }
 
     override fun onDestroy() {
+        stopDesk()
         LinkEvents.listener = null
         LinkEvents.messages = null
         io.shutdown()

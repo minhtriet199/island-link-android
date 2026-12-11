@@ -57,6 +57,11 @@ abstract final class Link {
   /// Asks the PC to do one of the actions it allows.
   static Future<bool> act(String what, [String? arg]) => send({'t': 'do', 'what': what, 'arg': ?arg});
 
+  /// The PC desktop as live video (Remote): the texture it's drawn into, then notes via [on]('desk').
+  /// [what] is the PC screen to show, '' = the one in use.
+  static Future<int?> deskStart(String what) => _methods.invokeMethod<int>('deskStart', what);
+  static Future<void> deskStop() => _methods.invokeMethod('deskStop');
+
   /// Tells the PC a screen that needs live data opened or closed.
   static Future<bool> watch(String what, bool on) => send({'t': 'watch', 'what': what, 'on': on});
 

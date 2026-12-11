@@ -5,7 +5,7 @@ Pixel / Android side of **Island Link**: a light phone ↔ PC link for the Islan
 <p>
   <img src="docs/screenshots/home.png" width="200" alt="Home screen">
   <img src="docs/screenshots/downloads.png" width="200" alt="Download mode progress">
-  <img src="docs/screenshots/remote.png" width="200" alt="Remote touchpad and keyboard">
+  <img src="docs/screenshots/remote.png" width="200" alt="Remote">
 </p>
 <p>
   <img src="docs/screenshots/power.png" width="200" alt="Power controls">
@@ -15,7 +15,7 @@ Pixel / Android side of **Island Link**: a light phone ↔ PC link for the Islan
 
 - Phone notifications → Island bubbles on the PC
 - Download mode: live progress bar in a notification, what-happens-after buttons, a countdown before the PC shuts down
-- Remote: touchpad and keyboard for the PC
+- Remote: the PC screen live (GPU video), used like a touchscreen: tap, double tap, drag, long press, pinch zoom, two-finger scroll; keyboard; pick which PC screen
 - Music, volume, brightness, lock, sleep, restart, shut down
 - Clipboard both ways, files with Share → Island Link
 - Terminal: one visible kitty on the PC, mirrored here, behind your fingerprint
